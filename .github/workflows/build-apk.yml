@@ -34,8 +34,12 @@ jobs:
         env:
           VITE_APP_URL: ${{ secrets.APP_URL }}
 
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools: '34.0.0'
+          force-sdk-install: true
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
