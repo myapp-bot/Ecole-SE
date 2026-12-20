@@ -41,6 +41,17 @@ jobs:
           build-tools: '34.0.0'
           force-sdk-install: true
 
+      - name: Accept Android SDK licenses
+        run: |
+          yes | sdkmanager --licenses || true
+          ANDROID_HOME=${ANDROID_SDK_ROOT:-$ANDROID_HOME}
+          if [ -d "$ANDROID_HOME/tools/bin" ]; then
+            yes | $ANDROID_HOME/tools/bin/sdkmanager --licenses || true
+          fi
+          if [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ]; then
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          fi
+
       - name: Add Capacitor Android Platform & Sync
         run: |
           npx cap add android || true
@@ -50,7 +61,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Find generated APK
         id: find-apk
