@@ -5,21 +5,31 @@ import {
   GOAL_CATEGORIES,
   GOAL_STATUS_LABELS,
 } from '../lib/constants';
+import { CategorySelect } from '../components/CategorySelect';
+import { useSectionCategories } from '../lib/customCategories';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { GoalCategory, GoalStatus, SpiritualGoal } from '../lib/types';
 
+const DEFAULT_GOAL_CATEGORY_KEYS = Object.keys(GOAL_CATEGORIES);
+
 export function GoalsView() {
   const { goals, saveGoal, updateGoalProgress, removeGoal, showToast } = useWorkspace();
+  const {
+    categories: goalCategories,
+    customCategories: customGoalCategories,
+    addCategory: addGoalCategory,
+    removeCategory: removeGoalCategory,
+  } = useSectionCategories('goals', DEFAULT_GOAL_CATEGORY_KEYS);
 
   const [statusFilter, setStatusFilter] = useState<'all' | GoalStatus>('all');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | GoalCategory>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<SpiritualGoal | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
-  const [category, setCategory] = useState<GoalCategory>('bible');
+  const [category, setCategory] = useState<string>('bible');
   const [description, setDescription] = useState('');
   const [targetValue, setTargetValue] = useState(30);
   const [currentValue, setCurrentValue] = useState(0);
@@ -147,14 +157,14 @@ export function GoalsView() {
 
         <select
           value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value as 'all' | GoalCategory)}
+          onChange={(e) => setCategoryFilter(e.target.value)}
           aria-label="Filtrer par catégorie"
           className="px-3 py-2 text-xs rounded-lg bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] text-[#1C1917] dark:text-[#F2EFEA]"
         >
           <option value="all">Toutes les catégories</option>
-          {(Object.entries(GOAL_CATEGORIES) as [GoalCategory, string][]).map(([k, label]) => (
+          {goalCategories.map((k) => (
             <option key={k} value={k}>
-              {label}
+              {GOAL_CATEGORIES[k as GoalCategory] || k}
             </option>
           ))}
         </select>
@@ -199,17 +209,16 @@ export function GoalsView() {
               <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
                 Catégorie
               </label>
-              <select
+              <CategorySelect
                 value={category}
-                onChange={(e) => setCategory(e.target.value as GoalCategory)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38] text-[#1C1917] dark:text-[#F2EFEA]"
-              >
-                {(Object.entries(GOAL_CATEGORIES) as [GoalCategory, string][]).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
+                onChange={setCategory}
+                categories={goalCategories}
+                customCategories={customGoalCategories}
+                onAddCategory={addGoalCategory}
+                onRemoveCustomCategory={removeGoalCategory}
+                labelMap={GOAL_CATEGORIES}
+                selectClassName="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
             </div>
 
             <div>
@@ -363,7 +372,7 @@ export function GoalsView() {
                   <div className="flex items-start justify-between gap-3 mb-2">
                     <div>
                       <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
-                        {GOAL_CATEGORIES[goal.category]} · {GOAL_STATUS_LABELS[goal.status]}
+                        {GOAL_CATEGORIES[goal.category as GoalCategory] || goal.category} · {GOAL_STATUS_LABELS[goal.status]}
                       </p>
                       <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA] mt-0.5 leading-snug">
                         {goal.title}

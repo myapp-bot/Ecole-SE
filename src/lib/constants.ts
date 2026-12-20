@@ -118,6 +118,94 @@ export const AMBIENT_SOUNDS: { id: 'none' | 'rain' | 'forest' | 'pad' | 'ocean' 
   { id: 'custom', label: 'Mon fichier audio', description: 'MP3, M4A ou WAV importé' },
 ];
 
+export const APP_THEMES: {
+  id: 'alabaster' | 'ivory' | 'sage' | 'night' | 'obsidian';
+  label: string;
+  description: string;
+  isDark: boolean;
+  bg: string;
+  surface: string;
+  accent: string;
+  gold: string;
+}[] = [
+  {
+    id: 'alabaster',
+    label: 'Albâtre',
+    description: 'Clair, serein, bleu ardoise',
+    isDark: false,
+    bg: '#FBF9F5',
+    surface: '#FFFFFF',
+    accent: '#1E3A5F',
+    gold: '#8B6D3B',
+  },
+  {
+    id: 'ivory',
+    label: 'Ivoire & Or',
+    description: 'Parchemin chaleureux & bronze',
+    isDark: false,
+    bg: '#F7F2E8',
+    surface: '#FFFDFA',
+    accent: '#6E4E22',
+    gold: '#A9833D',
+  },
+  {
+    id: 'sage',
+    label: 'Olivier & Paix',
+    description: 'Botanique doux, cyprès & laiton',
+    isDark: false,
+    bg: '#F3F6F3',
+    surface: '#FCFEFC',
+    accent: '#2D4F3E',
+    gold: '#8A7544',
+  },
+  {
+    id: 'night',
+    label: 'Sanctuaire Nocturne',
+    description: 'Sombre apaisant, lecture de soir',
+    isDark: true,
+    bg: '#111316',
+    surface: '#191C21',
+    accent: '#7EA6D8',
+    gold: '#C4A56E',
+  },
+  {
+    id: 'obsidian',
+    label: 'Obsidienne & Champagne',
+    description: 'Noir velours & or discret',
+    isDark: true,
+    bg: '#0B0B0E',
+    surface: '#141418',
+    accent: '#D8B878',
+    gold: '#D8B878',
+  },
+];
+
+export const AFFIRMATION_CATEGORIES = [
+  'Foi & identité',
+  'Paix & guérison',
+  'Sagesse & direction',
+  'Famille & relations',
+  'Travail & vocation',
+  'Caractère & sainteté',
+  'Gratitude & joie',
+  'Autre',
+];
+
+export const SYNC_MODE_LABELS: Record<'local' | 'firebase' | 'cloudflare', { label: string; description: string }> = {
+  local: {
+    label: 'Local uniquement (hors ligne)',
+    description: 'Toutes vos données restent sur cet appareil, sans compte ni connexion requise.',
+  },
+  firebase: {
+    label: 'Firebase (Google)',
+    description: 'Synchronisation cloud via votre compte Google, avec cache local hors ligne.',
+  },
+  cloudflare: {
+    label: 'Cloudflare (Sync & Licence)',
+    description: 'Synchronisation sur votre Cloudflare Worker / D1 avec activation de licence payante.',
+  },
+};
+
 export function formatDuration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600);

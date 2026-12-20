@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
+  Cloud,
   Compass,
   Feather,
+  Flame,
+  HardDrive,
   Headphones,
+  HelpCircle,
   Home,
   Loader2,
   Menu,
@@ -22,25 +26,27 @@ import { GlobalSearchModal } from './components/GlobalSearchModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
-import { AuthScreen } from './views/AuthScreen';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
 import { BibleView } from './views/BibleView';
+import { AffirmationsView } from './views/AffirmationsView';
 import { PreachingView } from './views/PreachingView';
 import { SermonNotesView } from './views/SermonNotesView';
 import { MeditationView } from './views/MeditationView';
 import { JournalsView } from './views/JournalsView';
 import { LibraryView } from './views/LibraryView';
 import { AssistantView } from './views/AssistantView';
+import { GuideView } from './views/GuideView';
 import { SettingsView } from './views/SettingsView';
 import type { AppSection, JournalTab, VerseHandoff } from './lib/types';
 
 const NAV_ITEMS: { id: AppSection; label: string; icon: typeof Home }[] = [
   { id: 'dashboard', label: 'Accueil', icon: Home },
   { id: 'bible', label: 'Bible', icon: BookMarked },
+  { id: 'affirmations', label: 'Déclarations', icon: Flame },
   { id: 'meditation', label: 'Méditation', icon: Sparkles },
   { id: 'preaching', label: 'Prédication', icon: Mic },
-  { id: 'sermonNotes', label: 'Notes audio', icon: Headphones },
+  { id: 'sermonNotes', label: 'Notes de sermon', icon: Headphones },
   { id: 'journals', label: 'Journaux', icon: Feather },
   { id: 'goals', label: 'Objectifs', icon: Compass },
   { id: 'library', label: 'Bibliothèque', icon: BookOpen },
@@ -50,7 +56,7 @@ const NAV_ITEMS: { id: AppSection; label: string; icon: typeof Home }[] = [
 const MOBILE_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
   { id: 'dashboard', label: 'Accueil', icon: Home },
   { id: 'bible', label: 'Bible', icon: BookMarked },
-  { id: 'meditation', label: 'Méditation', icon: Sparkles },
+  { id: 'affirmations', label: 'Déclarer', icon: Flame },
   { id: 'journals', label: 'Journaux', icon: Feather },
   { id: 'assistant', label: 'Assistant', icon: MessageSquare },
 ];
@@ -58,18 +64,21 @@ const MOBILE_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
 const SECTION_TITLES: Record<AppSection, string> = {
   dashboard: 'Accueil',
   bible: 'Sainte Bible & comparaison',
+  affirmations: 'Déclarations & Visualisation',
   meditation: 'Méditation profonde',
   preaching: 'Atelier de prédication',
-  sermonNotes: 'Notes de sermons & audio',
+  sermonNotes: 'Notes de sermon & audio',
   goals: 'Objectifs spirituels',
   journals: 'Journaux personnels',
   library: 'Bibliothèque EPUB',
   assistant: 'Assistant d’étude',
-  settings: 'Préférences & confidentialité',
+  guide: 'Guide d’utilisation',
+  settings: 'Préférences, thèmes & sync',
 };
 
 function AppShell() {
-  const { authReady, user, loadingData, profile, theme, toggleTheme, toast } = useWorkspace();
+  const { loadingData, profile, theme, toggleTheme, syncMode, user, cfLicense, toast } =
+    useWorkspace();
   const [section, setSection] = useState<AppSection>('dashboard');
   const [journalTab, setJournalTab] = useState<JournalTab>('gratitude');
   const [initialBookId, setInitialBookId] = useState<string | null>(null);
@@ -88,16 +97,22 @@ function AppShell() {
     []
   );
 
-  const handleSendVerseTo = useCallback((target: 'preaching' | 'meditation' | 'dialogue', handoff: VerseHandoff) => {
-    setPendingVerse(handoff);
-    if (target === 'dialogue') {
-      setJournalTab('dialogue');
-      setSection('journals');
-    } else {
-      setSection(target);
-    }
-    setMobileMenuOpen(false);
-  }, []);
+  const handleSendVerseTo = useCallback(
+    (
+      target: 'preaching' | 'meditation' | 'dialogue' | 'affirmations',
+      handoff: VerseHandoff
+    ) => {
+      setPendingVerse(handoff);
+      if (target === 'dialogue') {
+        setJournalTab('dialogue');
+        setSection('journals');
+      } else {
+        setSection(target);
+      }
+      setMobileMenuOpen(false);
+    },
+    []
+  );
 
   // Cmd/Ctrl+K global search shortcut
   useEffect(() => {
@@ -113,7 +128,7 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Gentle local reminder notification check (only when app is open and user granted permission)
+  // Gentle local reminder notification check
   useEffect(() => {
     if (!profile || typeof Notification === 'undefined' || Notification.permission !== 'granted') {
       return;
@@ -142,33 +157,28 @@ function AppShell() {
     return () => window.clearInterval(timer);
   }, [profile]);
 
-  if (!authReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#FBF9F5] dark:bg-[#111316]">
-        <Loader2 className="w-5 h-5 animate-spin text-[#1E3A5F] dark:text-[#7EA6D8]" />
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <AuthScreen />;
-  }
+  const syncLabel =
+    syncMode === 'firebase' && user
+      ? 'Firebase connecté'
+      : syncMode === 'cloudflare' && cfLicense?.active
+        ? `Cloudflare · ${cfLicense.plan || 'Pro'}`
+        : 'Hors ligne (local)';
 
   return (
-    <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#111316] text-[#1C1917] dark:text-[#F2EFEA] flex">
+    <div className="app-canvas flex min-h-screen w-full overflow-x-clip">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex flex-col w-[248px] shrink-0 border-r border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#16191D] sticky top-0 h-screen">
-        <div className="h-16 px-6 flex items-center border-b border-[#E4DFD6] dark:border-[#2A2F38]">
+      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 flex-col border-r border-[var(--app-border)] bg-[var(--app-surface)] lg:flex">
+        <div className="flex h-16 items-center border-b border-[var(--app-border)] px-6">
           <button
             type="button"
             onClick={() => handleNavigate('dashboard')}
-            className="font-serif text-xl font-semibold tracking-tight whitespace-nowrap shrink-0 cursor-pointer"
+            className="shrink-0 cursor-pointer whitespace-nowrap font-serif text-xl font-semibold tracking-tight text-[var(--app-ink)]"
           >
             École du Saint-Esprit
           </button>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
+        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = section === id;
             return (
@@ -176,31 +186,55 @@ function AppShell() {
                 key={id}
                 type="button"
                 onClick={() => handleNavigate(id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
                   active
-                    ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:bg-[#7EA6D8]/15 dark:text-[#7EA6D8] font-medium'
-                    : 'text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] hover:bg-[#F5F2EC] dark:hover:bg-[#1E2228]'
+                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                    : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
+                <Icon className="h-4 w-4 shrink-0" />
                 <span>{label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="p-4 border-t border-[#E4DFD6] dark:border-[#2A2F38] space-y-1">
+        <div className="space-y-1 border-t border-[var(--app-border)] p-4">
+          <button
+            type="button"
+            onClick={() => handleNavigate('guide')}
+            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
+              section === 'guide'
+                ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
+            }`}
+          >
+            <HelpCircle className="h-4 w-4 shrink-0" />
+            <span>Guide & aide</span>
+          </button>
           <button
             type="button"
             onClick={() => handleNavigate('settings')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
               section === 'settings'
-                ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:bg-[#7EA6D8]/15 dark:text-[#7EA6D8] font-medium'
-                : 'text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] hover:bg-[#F5F2EC] dark:hover:bg-[#1E2228]'
+                ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
             }`}
           >
-            <Settings className="w-4 h-4 shrink-0" />
-            <span>Réglages</span>
+            <Settings className="h-4 w-4 shrink-0" />
+            <span>Réglages & thèmes</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleNavigate('settings')}
+            className="flex w-full items-center gap-2 rounded-lg px-3.5 py-2 text-[11px] text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+          >
+            {syncMode === 'local' ? (
+              <HardDrive className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <Cloud className="h-3.5 w-3.5 shrink-0 text-[var(--app-gold)]" />
+            )}
+            <span className="truncate">{syncLabel}</span>
           </button>
         </div>
       </aside>
@@ -208,104 +242,128 @@ function AppShell() {
       {/* Mobile slide-over menu */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 lg:hidden bg-black/45"
+          className="fixed inset-0 z-50 bg-black/45 lg:hidden"
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="w-64 h-full bg-white dark:bg-[#16191D] border-r border-[#E4DFD6] dark:border-[#2A2F38] flex flex-col"
+            className="flex h-full w-68 max-w-[85vw] flex-col border-r border-[var(--app-border)] bg-[var(--app-surface)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="h-16 px-5 flex items-center justify-between border-b border-[#E4DFD6] dark:border-[#2A2F38]">
-              <span className="font-serif text-lg font-semibold whitespace-nowrap">
+            <div className="flex h-16 items-center justify-between border-b border-[var(--app-border)] px-5">
+              <span className="truncate font-serif text-lg font-semibold text-[var(--app-ink)]">
                 École du Saint-Esprit
               </span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Fermer le menu"
-                className="p-1.5 text-[#57534E] dark:text-[#A6A29A]"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--app-ink-muted)]"
               >
-                <X className="w-4 h-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1">
+            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
               {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
                 <button
                   key={id}
                   type="button"
                   onClick={() => handleNavigate(id)}
-                  className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm cursor-pointer ${
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
                     section === id
-                      ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:bg-[#7EA6D8]/15 dark:text-[#7EA6D8] font-medium'
-                      : 'text-[#57534E] dark:text-[#A6A29A]'
+                      ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                      : 'text-[var(--app-ink-muted)]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{label}</span>
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
               <button
                 type="button"
-                onClick={() => handleNavigate('settings')}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm cursor-pointer ${
-                  section === 'settings'
-                    ? 'bg-[#1E3A5F]/10 text-[#1E3A5F] dark:bg-[#7EA6D8]/15 dark:text-[#7EA6D8] font-medium'
-                    : 'text-[#57534E] dark:text-[#A6A29A]'
+                onClick={() => handleNavigate('guide')}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
+                  section === 'guide'
+                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                    : 'text-[var(--app-ink-muted)]'
                 }`}
               >
-                <Settings className="w-4 h-4" />
-                <span>Réglages</span>
+                <HelpCircle className="h-4 w-4 shrink-0" />
+                <span className="truncate">Guide d’utilisation</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigate('settings')}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
+                  section === 'settings'
+                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                    : 'text-[var(--app-ink-muted)]'
+                }`}
+              >
+                <Settings className="h-4 w-4 shrink-0" />
+                <span className="truncate">Réglages, thèmes & sync</span>
               </button>
             </nav>
+            <div className="border-t border-[var(--app-border)] px-4 py-3 text-[11px] text-[var(--app-ink-muted)]">
+              {syncLabel}
+            </div>
           </aside>
         </div>
       )}
 
       {/* Main viewport */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 sm:h-16 px-4 sm:px-8 border-b border-[#E4DFD6] dark:border-[#2A2F38] bg-[#FBF9F5]/95 dark:bg-[#111316]/95 backdrop-blur-sm sticky top-0 z-20 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-clip">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-[var(--app-border)] bg-[var(--app-bg)]/95 px-3 backdrop-blur-sm sm:h-16 sm:gap-4 sm:px-8">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Ouvrir le menu"
-              className="lg:hidden p-2 rounded-lg text-[#57534E] dark:text-[#A6A29A] cursor-pointer"
+              className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] lg:hidden"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="h-5 w-5" />
             </button>
-            <span className="text-sm font-medium text-[#1C1917] dark:text-[#F2EFEA] truncate">
+            <span className="truncate text-sm font-medium text-[var(--app-ink)]">
               {SECTION_TITLES[section]}
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <PWAInstallButton variant="header" />
             <button
               type="button"
-              onClick={() => setSearchOpen(true)}
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21] text-xs text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => handleNavigate('guide')}
+              aria-label="Guide d’utilisation"
+              title="Guide d’utilisation"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
             >
-              <Search className="w-3.5 h-3.5" />
+              <HelpCircle className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 text-xs text-[var(--app-ink-muted)] hover:text-[var(--app-ink)] sm:px-3"
+            >
+              <Search className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Rechercher</span>
             </button>
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-              className="p-2 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21] text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] cursor-pointer"
+              aria-label={theme === 'dark' ? 'Passer en thème clair' : 'Passer en thème sombre'}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
         </header>
 
         <OfflineIndicator />
 
-        <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-8 pt-6 pb-20 lg:pb-8">
+        <main className="mx-auto w-full min-w-0 max-w-[1240px] flex-1 px-3.5 pt-5 pb-24 sm:px-8 sm:pt-6 lg:pb-10">
           {loadingData && section === 'dashboard' ? (
-            <div className="py-24 flex items-center justify-center gap-2 text-sm text-[#57534E] dark:text-[#A6A29A]">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Chargement de votre espace personnel…</span>
+            <div className="flex items-center justify-center gap-2 py-24 text-sm text-[var(--app-ink-muted)]">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Synchronisation en cours…</span>
             </div>
           ) : (
             <>
@@ -315,6 +373,14 @@ function AppShell() {
                   onSendToPreaching={(v) => handleSendVerseTo('preaching', v)}
                   onSendToMeditation={(v) => handleSendVerseTo('meditation', v)}
                   onSendToDialogue={(v) => handleSendVerseTo('dialogue', v)}
+                  onSendToAffirmations={(v) => handleSendVerseTo('affirmations', v)}
+                />
+              )}
+              {section === 'affirmations' && (
+                <AffirmationsView
+                  pendingVerse={pendingVerse}
+                  onConsumePendingVerse={() => setPendingVerse(null)}
+                  onNavigateSection={(sec) => handleNavigate(sec)}
                 />
               )}
               {section === 'preaching' && (
@@ -346,14 +412,15 @@ function AppShell() {
                 />
               )}
               {section === 'assistant' && <AssistantView />}
-              {section === 'settings' && <SettingsView />}
+              {section === 'guide' && <GuideView onNavigate={(sec) => handleNavigate(sec)} />}
+              {section === 'settings' && <SettingsView onOpenGuide={() => handleNavigate('guide')} />}
             </>
           )}
         </main>
       </div>
 
-      {/* Mobile compact bottom tab bar (<= 15% viewport height) */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 h-14 z-30 bg-white dark:bg-[#16191D] border-t border-[#E4DFD6] dark:border-[#2A2F38] grid grid-cols-5">
+      {/* Mobile compact bottom tab bar with safe-area */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-[var(--app-border)] bg-[var(--app-surface)] pb-[env(safe-area-inset-bottom)] lg:hidden">
         {MOBILE_TABS.map(({ id, label, icon: Icon }) => {
           const active = section === id;
           return (
@@ -361,14 +428,12 @@ function AppShell() {
               key={id}
               type="button"
               onClick={() => handleNavigate(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] cursor-pointer ${
-                active
-                  ? 'text-[#1E3A5F] dark:text-[#7EA6D8] font-medium'
-                  : 'text-[#57534E] dark:text-[#A6A29A]'
+              className={`flex h-14 cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] ${
+                active ? 'font-medium text-[var(--app-accent)]' : 'text-[var(--app-ink-muted)]'
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span className="truncate max-w-full px-1">{label}</span>
+              <Icon className="h-4.5 w-4.5" />
+              <span className="max-w-full truncate px-1">{label}</span>
             </button>
           );
         })}
@@ -383,7 +448,7 @@ function AppShell() {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-16 lg:bottom-6 right-6 z-50 px-4 py-2.5 rounded-lg bg-[#1C1917] text-[#FBF9F5] dark:bg-[#F2EFEA] dark:text-[#111316] text-xs font-medium shadow-lg"
+          className="fixed right-4 bottom-20 z-50 max-w-[calc(100vw-2rem)] rounded-lg bg-[var(--app-ink)] px-4 py-2.5 text-xs font-medium text-[var(--app-bg)] shadow-lg lg:right-6 lg:bottom-6"
         >
           {toast}
         </div>

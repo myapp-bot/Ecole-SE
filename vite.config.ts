@@ -19,7 +19,7 @@ export default defineConfig(() => {
           name: 'École du Saint-Esprit',
           short_name: 'Saint-Esprit',
           description:
-            'Plateforme personnelle de croissance spirituelle, méditation biblique, Bible, prédication, journaux, bibliothèque EPUB et accompagnement IA.',
+            'Plateforme hors-ligne de croissance spirituelle : Bible, affirmations, prédication Mode Chaire par étapes, bibliothèque EPUB/PDF, notes personnalisables et sync cloud.',
           lang: 'fr',
           theme_color: '#1E3A5F',
           background_color: '#FBF9F5',
@@ -50,9 +50,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2}'],
           globIgnores: ['**/assets/aistudio/**', '**/src/assets/**', '**/*.map', '**/node_modules/**'],
-          maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/assets\/aistudio\//],
           cleanupOutdatedCaches: true,
@@ -125,6 +125,9 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
+    },
+    build: {
+      target: 'es2020',
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

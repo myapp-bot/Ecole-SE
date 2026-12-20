@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, BookMarked, BookOpen, Compass, Feather, Headphones, Heart, MessageSquare, Mic, Sparkles } from 'lucide-react';
+import { ArrowRight, Bell, BookMarked, BookOpen, Compass, Feather, Flame, Headphones, Heart, MessageSquare, Mic, Sparkles } from 'lucide-react';
 import {
   ASSETS,
   computeGratitudeStreak,
@@ -8,7 +8,7 @@ import {
   PRAYER_STATUS_LABELS,
 } from '../lib/constants';
 import { useWorkspace } from '../context/WorkspaceContext';
-import type { AppSection, JournalTab } from '../lib/types';
+import type { AppSection, GoalCategory, JournalTab } from '../lib/types';
 
 interface DashboardViewProps {
   onNavigate: (section: AppSection, journalTab?: JournalTab, bookId?: string) => void;
@@ -27,6 +27,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     sermons,
     sermonNotes,
     meditations,
+    affirmations,
   } = useWorkspace();
   const verse = getDailyVerse();
 
@@ -73,12 +74,12 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
           className="absolute inset-0 w-full h-full object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/82 via-black/48 to-black/15" />
-        <div className="relative z-10 w-full p-7 sm:p-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
-          <div className="max-w-2xl text-white">
+        <div className="relative z-10 w-full p-5 sm:p-8 lg:p-10 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+          <div className="max-w-2xl min-w-0 text-white">
             <p className="text-xs tracking-[0.14em] uppercase text-white/75 mb-2 capitalize">
               {todayFormatted}
             </p>
-            <h1 className="font-serif text-3xl sm:text-4xl lg:text-[2.65rem] font-medium leading-[1.12] mb-3">
+            <h1 className="font-serif text-3xl sm:text-4xl lg:text-[2.65rem] font-medium leading-[1.12] mb-3 break-words">
               Bonjour, {displayName}.
             </h1>
             <p className="text-sm sm:text-[15px] text-white/88 leading-relaxed max-w-xl">
@@ -218,6 +219,21 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
 
           <button
             type="button"
+            onClick={() => onNavigate('affirmations')}
+            className="text-left p-5 rounded-xl bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] hover:border-[var(--app-accent)] transition-colors cursor-pointer group"
+          >
+            <Flame className="w-4 h-4 text-[var(--app-gold)] mb-3" />
+            <p className="font-medium text-sm text-[#1C1917] dark:text-[#F2EFEA] flex items-center justify-between">
+              <span>Déclarations & Visualisation</span>
+              <ArrowRight className="w-3.5 h-3.5 opacity-40 group-hover:translate-x-0.5 group-hover:opacity-100 transition-all" />
+            </p>
+            <p className="text-xs text-[#57534E] dark:text-[#A6A29A] mt-1 tabular-nums">
+              {affirmations.length} déclaration{affirmations.length > 1 ? 's' : ''} · Compteur & souffle
+            </p>
+          </button>
+
+          <button
+            type="button"
             onClick={() => onNavigate('bible')}
             className="text-left p-5 rounded-xl bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] hover:border-[#1E3A5F] dark:hover:border-[#7EA6D8] transition-colors cursor-pointer group"
           >
@@ -321,7 +337,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
                           {goal.title}
                         </p>
                         <p className="text-xs text-[#57534E] dark:text-[#A6A29A] mt-0.5">
-                          {GOAL_CATEGORIES[goal.category]}
+                          {GOAL_CATEGORIES[goal.category as GoalCategory] || goal.category}
                           {goal.deadline ? ` · Échéance ${formatFrenchDate(goal.deadline)}` : ''}
                         </p>
                       </div>

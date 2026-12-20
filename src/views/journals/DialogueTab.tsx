@@ -1,7 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Loader2, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { BookOpen, Loader2, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react';
 import { formatFrenchDate, todayIso } from '../../lib/constants';
+import { apiUrl } from '../../lib/api';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
+import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
 import type { TwoWayDialogue, VerseHandoff } from '../../lib/types';
 
@@ -20,6 +23,7 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(todayIso());
@@ -31,6 +35,10 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
   const [principles, setPrinciples] = useState('');
   const [actions, setActions] = useState('');
   const [deeperQuestions, setDeeperQuestions] = useState('');
+  const [prayerPreview, setPrayerPreview] = useState(false);
+  const [understandingPreview, setUnderstandingPreview] = useState(false);
+  const prayerRef = useRef<HTMLTextAreaElement | null>(null);
+  const understandingRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (!pendingVerse) return;
@@ -120,7 +128,7 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
     setAiBusyId(d.id);
     setAiError(null);
     try {
-      const res = await fetch('/api/ai/dialogue-assist', {
+      const res = await fetch(apiUrl('/api/ai/dialogue-assist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -214,9 +222,19 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
-                Passage biblique associé
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Passage biblique associé
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setVersePickerOpen(true)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--app-accent)] hover:underline"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Verset
+                </button>
+              </div>
               <input
                 type="text"
                 value={scriptureRef}
@@ -235,16 +253,36 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
                 01. Ma prière et mes réflexions
               </h4>
               <div>
-                <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+                <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
                   Ce que je souhaite exprimer à Dieu *
                 </label>
-                <textarea
-                  rows={4}
+                <FormattedNoteToolbar
+                  compact
                   value={prayerPart}
-                  onChange={(e) => setPrayerPart(e.target.value)}
-                  maxLength={5000}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+                  onChange={setPrayerPart}
+                  textareaRef={prayerRef}
+                  previewMode={prayerPreview}
+                  onTogglePreview={() => setPrayerPreview((v) => !v)}
+                  onInsertVerse={() => setVersePickerOpen(true)}
                 />
+                {prayerPreview ? (
+                  <div className="min-h-[112px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5">
+                    {prayerPart.trim() ? (
+                      <MarkdownText text={prayerPart} compact />
+                    ) : (
+                      <p className="text-xs italic text-[var(--app-ink-muted)]">Rien à prévisualiser.</p>
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    ref={prayerRef}
+                    rows={4}
+                    value={prayerPart}
+                    onChange={(e) => setPrayerPart(e.target.value)}
+                    maxLength={5000}
+                    className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 py-2.5 text-sm text-[var(--app-ink)]"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
@@ -278,16 +316,36 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
                 02. Réflexion et discernement
               </h4>
               <div>
-                <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+                <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
                   Ce que je comprends à travers la lecture biblique
                 </label>
-                <textarea
-                  rows={4}
+                <FormattedNoteToolbar
+                  compact
                   value={understanding}
-                  onChange={(e) => setUnderstanding(e.target.value)}
-                  maxLength={5000}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+                  onChange={setUnderstanding}
+                  textareaRef={understandingRef}
+                  previewMode={understandingPreview}
+                  onTogglePreview={() => setUnderstandingPreview((v) => !v)}
+                  onInsertVerse={() => setVersePickerOpen(true)}
                 />
+                {understandingPreview ? (
+                  <div className="min-h-[112px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5">
+                    {understanding.trim() ? (
+                      <MarkdownText text={understanding} compact />
+                    ) : (
+                      <p className="text-xs italic text-[var(--app-ink-muted)]">Rien à prévisualiser.</p>
+                    )}
+                  </div>
+                ) : (
+                  <textarea
+                    ref={understandingRef}
+                    rows={4}
+                    value={understanding}
+                    onChange={(e) => setUnderstanding(e.target.value)}
+                    maxLength={5000}
+                    className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 py-2.5 text-sm text-[var(--app-ink)]"
+                  />
+                )}
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
@@ -415,31 +473,31 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
                   <p className="text-xs font-medium tracking-wider uppercase text-[#8B6D3B] dark:text-[#C4A56E]">
                     01. Ma prière et mes réflexions
                   </p>
-                  <p className="text-[#1C1917] dark:text-[#F2EFEA] leading-relaxed whitespace-pre-line">
-                    {d.prayerPart}
-                  </p>
+                  <div className="min-w-0">
+                    <MarkdownText text={d.prayerPart} />
+                  </div>
                   {d.worries && (
-                    <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
+                    <p className="text-xs text-[var(--app-ink-muted)]">
                       <strong>Préoccupations :</strong> {d.worries}
                     </p>
                   )}
                   {d.impressions && (
-                    <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
+                    <p className="text-xs text-[var(--app-ink-muted)]">
                       <strong>Impressions :</strong> {d.impressions}
                     </p>
                   )}
                 </div>
 
                 <div className="space-y-2.5 text-sm">
-                  <p className="text-xs font-medium tracking-wider uppercase text-[#1E3A5F] dark:text-[#7EA6D8]">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--app-accent)]">
                     02. Réflexion et discernement
                   </p>
                   {d.understanding ? (
-                    <p className="text-[#1C1917] dark:text-[#F2EFEA] leading-relaxed whitespace-pre-line">
-                      {d.understanding}
-                    </p>
+                    <div className="min-w-0">
+                      <MarkdownText text={d.understanding} />
+                    </div>
                   ) : (
-                    <p className="text-xs italic text-[#57534E] dark:text-[#A6A29A]">
+                    <p className="text-xs italic text-[var(--app-ink-muted)]">
                       Complétez cette partie lorsque vous aurez médité le texte biblique.
                     </p>
                   )}
@@ -473,6 +531,17 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
           ))}
         </div>
       )}
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Insérer un passage dans le dialogue"
+        onSelect={(h) => {
+          setScriptureRef(h.reference.slice(0, 160));
+          setPrayerPart((prev) =>
+            prev ? `${prev}\n\n« ${h.text} » (${h.reference})` : `« ${h.text} » (${h.reference})\n\n`
+          );
+        }}
+      />
     </div>
   );
 }

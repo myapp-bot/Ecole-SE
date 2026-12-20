@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -25,24 +26,55 @@ import {
   auth,
   cleanPayload,
   db,
-  handleFirestoreError,
-  OperationType,
   signInWithGoogle,
   signOutUser,
   testConnection,
 } from '../lib/firebase';
+import {
+  createDefaultLocalProfile,
+  loadLocalBookAnalyses,
+  loadLocalBookAnnotations,
+  loadLocalMessages,
+  loadLocalWorkspaceSnapshot,
+  saveLocalBookAnalyses,
+  saveLocalBookAnnotations,
+  saveLocalCollection,
+  saveLocalMessages,
+  type LocalWorkspaceSnapshot,
+} from '../lib/localStore';
+import {
+  activateCloudflareLicense,
+  fetchCloudflareQuota,
+  getCloudflareCloudUrl,
+  getCloudflareLicenseUrl,
+  getCloudflareProductId,
+  loadSavedCloudflareLicense,
+  pullCloudflareSync,
+  pushCloudflareSync,
+  saveCloudflareLicense,
+  setCloudflareCloudUrl,
+  setCloudflareLicenseUrl,
+  setCloudflareProductId,
+  startCloudflareTrial,
+  verifyCloudflareStatus,
+  type CloudflareQuotaInfo,
+} from '../lib/cloudflare';
 import { generateDocId, GOAL_CATEGORIES, PRAYER_STATUS_LABELS, todayIso } from '../lib/constants';
 import { deleteEpubFile } from '../lib/epub';
 import { deleteBibleData } from '../lib/bible';
 import { deleteAudioBlob } from '../lib/audio';
 import type {
+  Affirmation,
   AiConversation,
   AiMessage,
+  AppThemeId,
   BibleVerseAnnotation,
   BibleVersionMeta,
   BookAnalysis,
   BookAnnotation,
   BookMetadata,
+  CloudflareLicenseState,
+  GoalCategory,
   GratitudeEntry,
   MeditationSession,
   PrayerRequest,
@@ -50,10 +82,68 @@ import type {
   SermonNote,
   SermonStatus,
   SpiritualGoal,
+  SyncMode,
   Testimony,
   TwoWayDialogue,
   UserProfile,
 } from '../lib/types';
+
+const APP_THEME_KEY = 'ese_app_theme';
+const SYNC_MODE_KEY = 'ese_sync_mode';
+const LAST_SYNC_KEY = 'ese_last_synced_at';
+const LAST_LIGHT_KEY = 'ese_last_light_theme';
+const LAST_DARK_KEY = 'ese_last_dark_theme';
+
+const VALID_THEMES: AppThemeId[] = ['alabaster', 'ivory', 'sage', 'night', 'obsidian'];
+
+function isDarkAppTheme(t: AppThemeId): boolean {
+  return t === 'night' || t === 'obsidian';
+}
+
+function readInitialAppTheme(): AppThemeId {
+  try {
+    const saved = localStorage.getItem(APP_THEME_KEY) as AppThemeId | null;
+    if (saved && VALID_THEMES.includes(saved)) return saved;
+    const legacy = localStorage.getItem('ese_theme');
+    if (legacy === 'dark') return 'night';
+  } catch {
+    // ignore storage errors
+  }
+  return 'alabaster';
+}
+
+function readInitialSyncMode(): SyncMode {
+  try {
+    const saved = localStorage.getItem(SYNC_MODE_KEY) as SyncMode | null;
+    if (saved === 'local' || saved === 'firebase' || saved === 'cloudflare') return saved;
+  } catch {
+    // ignore
+  }
+  return 'local';
+}
+
+function readInitialLastSynced(): string | null {
+  try {
+    return localStorage.getItem(LAST_SYNC_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function yesterdayIso(): string {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function normalizeAffirmationForToday(a: Affirmation, today = todayIso()): Affirmation {
+  if (a.todayDate === today) return a;
+  return {
+    ...a,
+    todayDate: today,
+    todayCount: 0,
+  };
+}
 
 interface WorkspaceContextValue {
   authReady: boolean;
@@ -61,7 +151,34 @@ interface WorkspaceContextValue {
   loadingData: boolean;
   profile: UserProfile | null;
   theme: 'light' | 'dark';
+  appTheme: AppThemeId;
+  setAppTheme: (next: AppThemeId) => void;
   toggleTheme: () => void;
+  syncMode: SyncMode;
+  setSyncMode: (mode: SyncMode) => void;
+  cfWorkerUrl: string;
+  setCfWorkerUrlState: (url: string) => void;
+  cfLicenseUrl: string;
+  setCfLicenseUrlState: (url: string) => void;
+  cfCloudUrl: string;
+  setCfCloudUrlState: (url: string) => void;
+  cfProductId: string;
+  setCfProductIdState: (pid: string) => void;
+  cfLicense: CloudflareLicenseState | null;
+  cfSyncBusy: boolean;
+  cfQuota: CloudflareQuotaInfo | null;
+  cfConflict: { remoteRevision: number; remoteSnapshot: Partial<LocalWorkspaceSnapshot> | null; updatedAt: string } | null;
+  lastSyncedAt: string | null;
+  startCfTrial: (licenseUrl: string, productId?: string) => Promise<void>;
+  activateCfLicense: (licenseUrl: string, code: string, productId?: string) => Promise<void>;
+  verifyCfStatus: () => Promise<void>;
+  refreshCfQuota: () => Promise<void>;
+  clearCfLicense: () => void;
+  pushToCloudflare: (overrideExpectedRevision?: number) => Promise<void>;
+  pullFromCloudflare: () => Promise<void>;
+  resolveCfConflictUseRemote: () => void;
+  resolveCfConflictForceLocal: () => Promise<void>;
+  dismissCfConflict: () => void;
   updateProfileSettings: (patch: Partial<UserProfile>) => Promise<void>;
   signIn: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -81,6 +198,7 @@ interface WorkspaceContextValue {
   sermons: Sermon[];
   sermonNotes: SermonNote[];
   meditations: MeditationSession[];
+  affirmations: Affirmation[];
 
   saveGoal: (data: Omit<SpiritualGoal, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<string>;
   updateGoalProgress: (goal: SpiritualGoal, nextValue: number) => Promise<void>;
@@ -141,6 +259,15 @@ interface WorkspaceContextValue {
   updateMeditationAiGuide: (meditationId: string, aiGuide: string) => Promise<void>;
   removeMeditation: (meditationId: string) => Promise<void>;
 
+  saveAffirmation: (
+    data: Omit<Affirmation, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => Promise<string>;
+  incrementAffirmation: (affirmationId: string) => Promise<void>;
+  resetAffirmationToday: (affirmationId: string) => Promise<void>;
+  toggleAffirmationFavorite: (affirmation: Affirmation) => Promise<void>;
+  removeAffirmation: (affirmationId: string) => Promise<void>;
+
   buildAuthorizedAiContext: () => { contextText: string; sharedSources: string[] };
 }
 
@@ -174,33 +301,50 @@ function getTimeMillis(val: unknown): number {
 }
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [authReady, setAuthReady] = useState(false);
+  const initialSnap = useMemo(() => loadLocalWorkspaceSnapshot(), []);
+  const [appTheme, setAppThemeState] = useState<AppThemeId>(() => readInitialAppTheme());
+  const theme: 'light' | 'dark' = isDarkAppTheme(appTheme) ? 'dark' : 'light';
+
+  const [syncMode, setSyncModeState] = useState<SyncMode>(() => readInitialSyncMode());
+  const [cfLicenseUrl, setCfLicenseUrlState] = useState<string>(() => getCloudflareLicenseUrl());
+  const [cfCloudUrl, setCfCloudUrlState] = useState<string>(() => getCloudflareCloudUrl());
+  const [cfProductId, setCfProductIdState] = useState<string>(() => getCloudflareProductId());
+  const cfWorkerUrl = cfCloudUrl;
+  const [cfLicense, setCfLicense] = useState<CloudflareLicenseState | null>(() => loadSavedCloudflareLicense());
+  const [cfSyncBusy, setCfSyncBusy] = useState(false);
+  const [cfQuota, setCfQuota] = useState<CloudflareQuotaInfo | null>(null);
+  const [cfConflict, setCfConflict] = useState<{
+    remoteRevision: number;
+    remoteSnapshot: Partial<LocalWorkspaceSnapshot> | null;
+    updatedAt: string;
+  } | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => readInitialLastSynced());
+
+  const [authReady, setAuthReady] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [loadingData, setLoadingData] = useState(false);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const saved = localStorage.getItem('ese_theme');
-      if (saved === 'dark' || saved === 'light') return saved;
-    } catch {
-      // ignore storage errors
-    }
-    return 'light';
-  });
+  const [profile, setProfile] = useState<UserProfile | null>(
+    () => initialSnap.profile || createDefaultLocalProfile(readInitialAppTheme())
+  );
   const [toast, setToast] = useState<string | null>(null);
 
-  const [goals, setGoals] = useState<SpiritualGoal[]>([]);
-  const [gratitude, setGratitude] = useState<GratitudeEntry[]>([]);
-  const [dialogues, setDialogues] = useState<TwoWayDialogue[]>([]);
-  const [prayers, setPrayers] = useState<PrayerRequest[]>([]);
-  const [testimonies, setTestimonies] = useState<Testimony[]>([]);
-  const [books, setBooks] = useState<BookMetadata[]>([]);
-  const [conversations, setConversations] = useState<AiConversation[]>([]);
-  const [bibles, setBibles] = useState<BibleVersionMeta[]>([]);
-  const [bibleNotes, setBibleNotes] = useState<BibleVerseAnnotation[]>([]);
-  const [sermons, setSermons] = useState<Sermon[]>([]);
-  const [sermonNotes, setSermonNotes] = useState<SermonNote[]>([]);
-  const [meditations, setMeditations] = useState<MeditationSession[]>([]);
+  const [goals, setGoals] = useState<SpiritualGoal[]>(() => sortByDateDesc(initialSnap.goals));
+  const [gratitude, setGratitude] = useState<GratitudeEntry[]>(() => sortByDateDesc(initialSnap.gratitude));
+  const [dialogues, setDialogues] = useState<TwoWayDialogue[]>(() => sortByDateDesc(initialSnap.dialogues));
+  const [prayers, setPrayers] = useState<PrayerRequest[]>(() => sortByDateDesc(initialSnap.prayers));
+  const [testimonies, setTestimonies] = useState<Testimony[]>(() => sortByDateDesc(initialSnap.testimonies));
+  const [books, setBooks] = useState<BookMetadata[]>(() => sortByDateDesc(initialSnap.books));
+  const [conversations, setConversations] = useState<AiConversation[]>(() => sortByDateDesc(initialSnap.conversations));
+  const [bibles, setBibles] = useState<BibleVersionMeta[]>(() => sortByDateDesc(initialSnap.bibles));
+  const [bibleNotes, setBibleNotes] = useState<BibleVerseAnnotation[]>(() => sortByDateDesc(initialSnap.bibleNotes));
+  const [sermons, setSermons] = useState<Sermon[]>(() => sortByDateDesc(initialSnap.sermons));
+  const [sermonNotes, setSermonNotes] = useState<SermonNote[]>(() => sortByDateDesc(initialSnap.sermonNotes));
+  const [meditations, setMeditations] = useState<MeditationSession[]>(() => sortByDateDesc(initialSnap.meditations));
+  const [affirmations, setAffirmations] = useState<Affirmation[]>(() =>
+    sortByDateDesc(initialSnap.affirmations.map((a) => normalizeAffirmationForToday(a)))
+  );
+
+  const hydratedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -212,38 +356,122 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Sync Tailwind v4 `.dark` class on <html>
+  // Apply theme attribute and `.dark` class on <html>
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    root.setAttribute('data-theme', appTheme);
+    if (isDarkAppTheme(appTheme)) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
     try {
-      localStorage.setItem('ese_theme', theme);
+      localStorage.setItem(APP_THEME_KEY, appTheme);
+      localStorage.setItem('ese_theme', isDarkAppTheme(appTheme) ? 'dark' : 'light');
+      if (isDarkAppTheme(appTheme)) {
+        localStorage.setItem(LAST_DARK_KEY, appTheme);
+      } else {
+        localStorage.setItem(LAST_LIGHT_KEY, appTheme);
+      }
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [appTheme]);
 
-  // Startup Firestore connectivity check
+  // Persist local metadata collections automatically (offline-first)
   useEffect(() => {
-    testConnection();
+    if (!hydratedRef.current) {
+      hydratedRef.current = true;
+      return;
+    }
+    saveLocalCollection('profile', profile);
+  }, [profile]);
+  useEffect(() => { saveLocalCollection('goals', goals); }, [goals]);
+  useEffect(() => { saveLocalCollection('gratitude', gratitude); }, [gratitude]);
+  useEffect(() => { saveLocalCollection('dialogues', dialogues); }, [dialogues]);
+  useEffect(() => { saveLocalCollection('prayers', prayers); }, [prayers]);
+  useEffect(() => { saveLocalCollection('testimonies', testimonies); }, [testimonies]);
+  useEffect(() => { saveLocalCollection('books', books); }, [books]);
+  useEffect(() => { saveLocalCollection('conversations', conversations); }, [conversations]);
+  useEffect(() => { saveLocalCollection('bibles', bibles); }, [bibles]);
+  useEffect(() => { saveLocalCollection('bibleNotes', bibleNotes); }, [bibleNotes]);
+  useEffect(() => { saveLocalCollection('sermons', sermons); }, [sermons]);
+  useEffect(() => { saveLocalCollection('sermonNotes', sermonNotes); }, [sermonNotes]);
+  useEffect(() => { saveLocalCollection('meditations', meditations); }, [meditations]);
+  useEffect(() => { saveLocalCollection('affirmations', affirmations); }, [affirmations]);
+
+  const ownerId = user?.uid || 'local';
+  const useFirebaseRemote = syncMode === 'firebase' && Boolean(user);
+
+  const safeCloudOp = useCallback(async (label: string, fn: () => Promise<void>) => {
+    if (!useFirebaseRemote) return;
+    try {
+      await fn();
+    } catch (err) {
+      console.warn(`[Firebase sync offline/skipped: ${label}]`, err);
+    }
+  }, [useFirebaseRemote]);
+
+  // Persist sync mode
+  const setSyncMode = useCallback((mode: SyncMode) => {
+    setSyncModeState(mode);
+    try {
+      localStorage.setItem(SYNC_MODE_KEY, mode);
+    } catch {
+      // ignore
+    }
   }, []);
 
-  const loadUserWorkspace = useCallback(async (currentUser: User) => {
+  const setCfLicenseUrlPersisted = useCallback((url: string) => {
+    const clean = url.trim().replace(/\/+$/, '');
+    setCfLicenseUrlState(clean);
+    setCloudflareLicenseUrl(clean);
+  }, []);
+
+  const setCfCloudUrlPersisted = useCallback((url: string) => {
+    const clean = url.trim().replace(/\/+$/, '');
+    setCfCloudUrlState(clean);
+    setCloudflareCloudUrl(clean);
+  }, []);
+
+  const setCfProductIdPersisted = useCallback((pid: string) => {
+    const clean = pid.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40);
+    setCfProductIdState(clean);
+    setCloudflareProductId(clean);
+  }, []);
+
+  const setCfWorkerUrlPersisted = setCfCloudUrlPersisted;
+
+  const saveLastSynced = useCallback((iso: string) => {
+    setLastSyncedAt(iso);
+    try {
+      localStorage.setItem(LAST_SYNC_KEY, iso);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Optional startup connectivity test only when Firebase sync is active
+  useEffect(() => {
+    if (syncMode === 'firebase' && navigator.onLine) {
+      testConnection();
+    }
+  }, [syncMode]);
+
+  const loadUserWorkspaceFromFirebase = useCallback(async (currentUser: User) => {
+    if (!navigator.onLine) return;
     const uid = currentUser.uid;
     setLoadingData(true);
     try {
-      // Load or create private user profile
       const profileRef = doc(db, 'users', uid);
-      let nextProfile: UserProfile;
+      let nextProfile: UserProfile | null = null;
       const snap = await getDoc(profileRef);
       if (snap.exists()) {
         nextProfile = snap.data() as UserProfile;
-        if (nextProfile.theme === 'dark' || nextProfile.theme === 'light') {
-          setTheme(nextProfile.theme);
+        if (nextProfile.appTheme && VALID_THEMES.includes(nextProfile.appTheme)) {
+          setAppThemeState(nextProfile.appTheme);
+        } else if (nextProfile.theme === 'dark' || nextProfile.theme === 'light') {
+          setAppThemeState(nextProfile.theme === 'dark' ? 'night' : 'alabaster');
         }
       } else {
         const displayName =
@@ -253,7 +481,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const initial: Record<string, unknown> = {
           uid,
           displayName,
-          theme: 'light',
+          theme: isDarkAppTheme(appTheme) ? 'dark' : 'light',
+          appTheme,
           readerTheme: 'alabaster',
           readerFont: 'lora',
           readerFontSize: 18,
@@ -272,59 +501,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
-        try {
-          await setDoc(profileRef, initial);
-        } catch (err) {
-          handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
-        }
-        nextProfile = {
-          uid,
-          displayName,
-          theme: 'light',
-          readerTheme: 'alabaster',
-          readerFont: 'lora',
-          readerFontSize: 18,
-          reminderPrayerEnabled: false,
-          reminderPrayerTime: '07:30',
-          reminderReadingEnabled: false,
-          reminderReadingTime: '20:30',
-          reminderGratitudeEnabled: false,
-          reminderGratitudeTime: '21:15',
-          aiAccessGoals: false,
-          aiAccessGratitude: false,
-          aiAccessDialogues: false,
-          aiAccessPrayers: false,
-          aiAccessTestimonies: false,
-          aiAccessBooks: false,
-        };
+        await setDoc(profileRef, initial).catch(() => {});
+        nextProfile = createDefaultLocalProfile(appTheme);
+        nextProfile.uid = uid;
+        nextProfile.displayName = displayName;
       }
-      setProfile(nextProfile);
+      if (nextProfile) setProfile(nextProfile);
 
-      // Load all bounded user collections in parallel
-      const fetchCol = async <T,>(sub: string): Promise<T[]> => {
-        const path = `users/${uid}/${sub}`;
+      const fetchCol = async <T,>(sub: string): Promise<T[] | null> => {
         try {
-          const q = query(collection(db, path), where('ownerId', '==', uid), limit(200));
+          const q = query(collection(db, `users/${uid}/${sub}`), where('ownerId', '==', uid), limit(200));
           const res = await getDocs(q);
           return res.docs.map((d) => ({ id: d.id, ...d.data() } as T));
         } catch (err) {
-          handleFirestoreError(err, OperationType.LIST, path);
+          console.warn(`[Firebase fetch skipped: ${sub}]`, err);
+          return null;
         }
       };
 
       const [
-        gList,
-        grList,
-        dList,
-        pList,
-        tList,
-        bList,
-        cList,
-        biList,
-        bnList,
-        sList,
-        snList,
-        mList,
+        gList, grList, dList, pList, tList, bList, cList, biList, bnList, sList, snList, mList, aList,
       ] = await Promise.all([
         fetchCol<SpiritualGoal>('goals'),
         fetchCol<GratitudeEntry>('gratitude'),
@@ -338,67 +534,279 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         fetchCol<Sermon>('sermons'),
         fetchCol<SermonNote>('sermonNotes'),
         fetchCol<MeditationSession>('meditations'),
+        fetchCol<Affirmation>('affirmations'),
       ]);
 
-      setGoals(sortByDateDesc(gList));
-      setGratitude(sortByDateDesc(grList));
-      setDialogues(sortByDateDesc(dList));
-      setPrayers(sortByDateDesc(pList));
-      setTestimonies(sortByDateDesc(tList));
-      setBooks(sortByDateDesc(bList));
-      setConversations(sortByDateDesc(cList));
-      setBibles(sortByDateDesc(biList));
-      setBibleNotes(sortByDateDesc(bnList));
-      setSermons(sortByDateDesc(sList));
-      setSermonNotes(sortByDateDesc(snList));
-      setMeditations(sortByDateDesc(mList));
+      // Merge remote collections without wiping existing local-only data when remote is empty
+      const mergeById = <T extends { id: string }>(local: T[], remote: T[] | null): T[] => {
+        if (!remote) return local;
+        const map = new Map<string, T>();
+        for (const item of local) map.set(item.id, item);
+        for (const item of remote) map.set(item.id, item);
+        return Array.from(map.values());
+      };
+
+      setGoals((prev) => sortByDateDesc(mergeById(prev, gList)));
+      setGratitude((prev) => sortByDateDesc(mergeById(prev, grList)));
+      setDialogues((prev) => sortByDateDesc(mergeById(prev, dList)));
+      setPrayers((prev) => sortByDateDesc(mergeById(prev, pList)));
+      setTestimonies((prev) => sortByDateDesc(mergeById(prev, tList)));
+      setBooks((prev) => sortByDateDesc(mergeById(prev, bList)));
+      setConversations((prev) => sortByDateDesc(mergeById(prev, cList)));
+      setBibles((prev) => sortByDateDesc(mergeById(prev, biList)));
+      setBibleNotes((prev) => sortByDateDesc(mergeById(prev, bnList)));
+      setSermons((prev) => sortByDateDesc(mergeById(prev, sList)));
+      setSermonNotes((prev) => sortByDateDesc(mergeById(prev, snList)));
+      setMeditations((prev) => sortByDateDesc(mergeById(prev, mList)));
+      setAffirmations((prev) =>
+        sortByDateDesc(mergeById(prev, aList).map((a) => normalizeAffirmationForToday(a)))
+      );
+      saveLastSynced(new Date().toISOString());
     } catch (err) {
-      console.error('Failed loading workspace:', err);
-      showToast('Impossible de charger vos données pour le moment.');
+      console.warn('Cloud sync unavailable, keeping local workspace:', err);
     } finally {
       setLoadingData(false);
     }
-  }, [showToast]);
+  }, [appTheme, saveLastSynced]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
       setUser(fbUser);
       setAuthReady(true);
-      if (fbUser) {
-        loadUserWorkspace(fbUser);
-      } else {
-        setProfile(null);
-        setGoals([]);
-        setGratitude([]);
-        setDialogues([]);
-        setPrayers([]);
-        setTestimonies([]);
-        setBooks([]);
-        setConversations([]);
-        setBibles([]);
-        setBibleNotes([]);
-        setSermons([]);
-        setSermonNotes([]);
-        setMeditations([]);
+      if (fbUser && syncMode === 'firebase') {
+        loadUserWorkspaceFromFirebase(fbUser);
       }
     });
     return unsubscribe;
-  }, [loadUserWorkspace]);
+  }, [syncMode, loadUserWorkspaceFromFirebase]);
+
+  const applySnapshot = useCallback((snap: Partial<LocalWorkspaceSnapshot>) => {
+    if (snap.profile) setProfile(snap.profile);
+    if (Array.isArray(snap.goals)) setGoals(sortByDateDesc(snap.goals));
+    if (Array.isArray(snap.gratitude)) setGratitude(sortByDateDesc(snap.gratitude));
+    if (Array.isArray(snap.dialogues)) setDialogues(sortByDateDesc(snap.dialogues));
+    if (Array.isArray(snap.prayers)) setPrayers(sortByDateDesc(snap.prayers));
+    if (Array.isArray(snap.testimonies)) setTestimonies(sortByDateDesc(snap.testimonies));
+    if (Array.isArray(snap.books)) setBooks(sortByDateDesc(snap.books));
+    if (Array.isArray(snap.conversations)) setConversations(sortByDateDesc(snap.conversations));
+    if (Array.isArray(snap.bibles)) setBibles(sortByDateDesc(snap.bibles));
+    if (Array.isArray(snap.bibleNotes)) setBibleNotes(sortByDateDesc(snap.bibleNotes));
+    if (Array.isArray(snap.sermons)) setSermons(sortByDateDesc(snap.sermons));
+    if (Array.isArray(snap.sermonNotes)) setSermonNotes(sortByDateDesc(snap.sermonNotes));
+    if (Array.isArray(snap.meditations)) setMeditations(sortByDateDesc(snap.meditations));
+    if (Array.isArray(snap.affirmations)) {
+      setAffirmations(sortByDateDesc(snap.affirmations.map((a) => normalizeAffirmationForToday(a))));
+    }
+  }, []);
 
   const refreshAll = useCallback(async () => {
-    if (user) await loadUserWorkspace(user);
-  }, [user, loadUserWorkspace]);
+    if (syncMode === 'firebase' && user) {
+      await loadUserWorkspaceFromFirebase(user);
+      showToast('Synchronisation Firebase terminée.');
+    } else if (syncMode === 'cloudflare' && cfLicense?.token && cfLicenseUrl) {
+      setCfSyncBusy(true);
+      try {
+        const res = await pullCloudflareSync(cfLicenseUrl, cfLicense);
+        setCfLicense(res.license);
+        if (res.snapshot) {
+          applySnapshot(res.snapshot);
+        }
+        saveLastSynced(res.syncedAt);
+        showToast('Synchronisation Cloudflare terminée.');
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Synchronisation impossible.');
+      } finally {
+        setCfSyncBusy(false);
+      }
+    } else {
+      showToast('Mode hors ligne actif — données enregistrées localement.');
+    }
+  }, [syncMode, user, cfLicense, cfLicenseUrl, applySnapshot, loadUserWorkspaceFromFirebase, saveLastSynced, showToast]);
 
+  const buildSnapshot = useCallback((): LocalWorkspaceSnapshot => ({
+    profile,
+    goals,
+    gratitude,
+    dialogues,
+    prayers,
+    testimonies,
+    books,
+    conversations,
+    bibles,
+    bibleNotes,
+    sermons,
+    sermonNotes,
+    meditations,
+    affirmations,
+  }), [
+    profile, goals, gratitude, dialogues, prayers, testimonies,
+    books, conversations, bibles, bibleNotes, sermons, sermonNotes, meditations, affirmations,
+  ]);
+
+  // --- CLOUDFLARE APPFORGE V3 LICENSE & SYNC ---
+  const startCfTrial = useCallback(
+    async (licenseUrl: string, productId?: string) => {
+      setCfSyncBusy(true);
+      try {
+        const state = await startCloudflareTrial(licenseUrl, productId || cfProductId);
+        setCfLicenseUrlState(licenseUrl.trim().replace(/\/+$/, ''));
+        if (state.productId) setCfProductIdState(state.productId);
+        setCfLicense(state);
+        setCfConflict(null);
+        setSyncMode('cloudflare');
+        showToast('Essai 7 jours activé via AppForge V3.');
+      } finally {
+        setCfSyncBusy(false);
+      }
+    },
+    [cfProductId, setSyncMode, showToast]
+  );
+
+  const activateCfLicense = useCallback(
+    async (licenseUrl: string, code: string, productId?: string) => {
+      setCfSyncBusy(true);
+      try {
+        const state = await activateCloudflareLicense(licenseUrl, code, productId || cfProductId);
+        setCfLicenseUrlState(licenseUrl.trim().replace(/\/+$/, ''));
+        if (state.productId) setCfProductIdState(state.productId);
+        setCfLicense(state);
+        setCfConflict(null);
+        setSyncMode('cloudflare');
+        showToast('Licence AppForge V3 activée.');
+      } finally {
+        setCfSyncBusy(false);
+      }
+    },
+    [cfProductId, setSyncMode, showToast]
+  );
+
+  const verifyCfStatus = useCallback(async () => {
+    if (!cfLicenseUrl || !cfLicense?.token) {
+      throw new Error('Aucune licence ou essai actif.');
+    }
+    setCfSyncBusy(true);
+    try {
+      const updated = await verifyCloudflareStatus(cfLicenseUrl, cfLicense);
+      setCfLicense(updated);
+      showToast(updated.active ? 'Licence active et vérifiée.' : 'Licence expirée ou inactive.');
+    } finally {
+      setCfSyncBusy(false);
+    }
+  }, [cfLicenseUrl, cfLicense, showToast]);
+
+  const refreshCfQuota = useCallback(async () => {
+    if (!cfLicenseUrl || !cfLicense?.token) {
+      throw new Error('Activez d’abord une licence ou un essai.');
+    }
+    setCfSyncBusy(true);
+    try {
+      const { quota, license: updated } = await fetchCloudflareQuota(cfLicenseUrl, cfLicense);
+      setCfLicense(updated);
+      setCfQuota(quota);
+      showToast('Quota Cloud actualisé.');
+    } finally {
+      setCfSyncBusy(false);
+    }
+  }, [cfLicenseUrl, cfLicense, showToast]);
+
+  const clearCfLicense = useCallback(() => {
+    saveCloudflareLicense(null);
+    setCfLicense(null);
+    setCfQuota(null);
+    setCfConflict(null);
+    if (syncMode === 'cloudflare') {
+      setSyncMode('local');
+    }
+    showToast('Licence retirée de cet appareil.');
+  }, [syncMode, setSyncMode, showToast]);
+
+  const pushToCloudflare = useCallback(
+    async (overrideExpectedRevision?: number) => {
+      if (!cfLicenseUrl || !cfLicense?.token) {
+        throw new Error('Activez d’abord votre licence ou essai Cloudflare.');
+      }
+      setCfSyncBusy(true);
+      try {
+        const res = await pushCloudflareSync(
+          cfLicenseUrl,
+          cfLicense,
+          buildSnapshot(),
+          overrideExpectedRevision
+        );
+        setCfLicense(res.license);
+        if (res.conflict) {
+          setCfConflict({
+            remoteRevision: res.revision,
+            remoteSnapshot: res.remoteSnapshot || null,
+            updatedAt: res.syncedAt,
+          });
+          showToast('Conflit de version détecté (409). Choisissez la version à conserver.');
+          return;
+        }
+        setCfConflict(null);
+        saveLastSynced(res.syncedAt);
+        showToast(`Sauvegarde envoyée (révision ${res.revision}).`);
+      } finally {
+        setCfSyncBusy(false);
+      }
+    },
+    [cfLicenseUrl, cfLicense, buildSnapshot, saveLastSynced, showToast]
+  );
+
+  const pullFromCloudflare = useCallback(async () => {
+    if (!cfLicenseUrl || !cfLicense?.token) {
+      throw new Error('Activez d’abord votre licence ou essai Cloudflare.');
+    }
+    setCfSyncBusy(true);
+    try {
+      const res = await pullCloudflareSync(cfLicenseUrl, cfLicense);
+      setCfLicense(res.license);
+      setCfConflict(null);
+      if (res.snapshot) {
+        applySnapshot(res.snapshot);
+        saveLastSynced(res.syncedAt);
+        showToast(`Données récupérées (révision ${res.revision}).`);
+      } else {
+        showToast('Aucune sauvegarde distante trouvée sur ce compte.');
+      }
+    } finally {
+      setCfSyncBusy(false);
+    }
+  }, [cfLicenseUrl, cfLicense, applySnapshot, saveLastSynced, showToast]);
+
+  const resolveCfConflictUseRemote = useCallback(() => {
+    if (!cfConflict) return;
+    if (cfConflict.remoteSnapshot) {
+      applySnapshot(cfConflict.remoteSnapshot);
+    }
+    saveLastSynced(cfConflict.updatedAt);
+    if (cfLicense) {
+      const updated = { ...cfLicense, revision: cfConflict.remoteRevision };
+      saveCloudflareLicense(updated);
+      setCfLicense(updated);
+    }
+    setCfConflict(null);
+    showToast(`Version Cloud (rév. ${cfConflict.remoteRevision}) appliquée.`);
+  }, [cfConflict, cfLicense, applySnapshot, saveLastSynced, showToast]);
+
+  const resolveCfConflictForceLocal = useCallback(async () => {
+    if (!cfConflict) return;
+    await pushToCloudflare(cfConflict.remoteRevision);
+  }, [cfConflict, pushToCloudflare]);
+
+  const dismissCfConflict = useCallback(() => setCfConflict(null), []);
+
+  // --- PROFILE & THEMES ---
   const updateProfileSettings = useCallback(
     async (patch: Partial<UserProfile>) => {
-      if (!user) return;
-      const path = `users/${user.uid}`;
       const sanitizedPatch: Record<string, unknown> = cleanPayload({
         displayName:
           typeof patch.displayName === 'string' && patch.displayName.trim().length > 0
             ? patch.displayName.trim().slice(0, 120)
             : undefined,
         theme: patch.theme === 'light' || patch.theme === 'dark' ? patch.theme : undefined,
+        appTheme:
+          patch.appTheme && VALID_THEMES.includes(patch.appTheme) ? patch.appTheme : undefined,
         readerTheme:
           patch.readerTheme === 'alabaster' ||
           patch.readerTheme === 'sepia' ||
@@ -436,32 +844,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ? patch.reminderGratitudeTime.trim().slice(0, 5)
             : undefined,
         aiAccessGoals: typeof patch.aiAccessGoals === 'boolean' ? patch.aiAccessGoals : undefined,
-        aiAccessGratitude:
-          typeof patch.aiAccessGratitude === 'boolean' ? patch.aiAccessGratitude : undefined,
-        aiAccessDialogues:
-          typeof patch.aiAccessDialogues === 'boolean' ? patch.aiAccessDialogues : undefined,
-        aiAccessPrayers:
-          typeof patch.aiAccessPrayers === 'boolean' ? patch.aiAccessPrayers : undefined,
-        aiAccessTestimonies:
-          typeof patch.aiAccessTestimonies === 'boolean' ? patch.aiAccessTestimonies : undefined,
+        aiAccessGratitude: typeof patch.aiAccessGratitude === 'boolean' ? patch.aiAccessGratitude : undefined,
+        aiAccessDialogues: typeof patch.aiAccessDialogues === 'boolean' ? patch.aiAccessDialogues : undefined,
+        aiAccessPrayers: typeof patch.aiAccessPrayers === 'boolean' ? patch.aiAccessPrayers : undefined,
+        aiAccessTestimonies: typeof patch.aiAccessTestimonies === 'boolean' ? patch.aiAccessTestimonies : undefined,
         aiAccessBooks: typeof patch.aiAccessBooks === 'boolean' ? patch.aiAccessBooks : undefined,
       });
 
-      const localPatch: Partial<UserProfile> = { ...sanitizedPatch } as Partial<UserProfile>;
       if (Object.keys(sanitizedPatch).length === 0) return;
 
-      const profileRef = doc(db, path);
-      try {
+      const localPatch = sanitizedPatch as Partial<UserProfile>;
+      setProfile((prev) => ({ ...(prev || createDefaultLocalProfile(appTheme)), ...localPatch }));
+
+      await safeCloudOp('profile', async () => {
+        if (!user) return;
+        const profileRef = doc(db, `users/${user.uid}`);
         const snap = await getDoc(profileRef);
         if (!snap.exists()) {
-          const fallbackName =
-            (user.displayName || user.email?.split('@')[0] || 'Voyageur')
-              .trim()
-              .slice(0, 120) || 'Voyageur';
-          const createdDoc: Record<string, unknown> = {
+          await setDoc(profileRef, {
             uid: user.uid,
-            displayName: fallbackName,
+            displayName: profile?.displayName || 'Voyageur',
             theme,
+            appTheme,
             readerTheme: 'alabaster',
             readerFont: 'lora',
             readerFontSize: 18,
@@ -480,409 +884,341 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             ...sanitizedPatch,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          };
-          await setDoc(profileRef, createdDoc);
-          setProfile((prev) => ({
-            ...(prev || {
-              uid: user.uid,
-              displayName: fallbackName,
-              theme,
-            }),
-            ...localPatch,
-          }));
-        } else {
-          await updateDoc(profileRef, {
-            ...sanitizedPatch,
-            updatedAt: serverTimestamp(),
           });
-          setProfile((prev) => (prev ? { ...prev, ...localPatch } : prev));
+        } else {
+          await updateDoc(profileRef, { ...sanitizedPatch, updatedAt: serverTimestamp() });
         }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user, theme]
+    [appTheme, profile?.displayName, safeCloudOp, theme, user]
+  );
+
+  const setAppTheme = useCallback(
+    (next: AppThemeId) => {
+      if (!VALID_THEMES.includes(next)) return;
+      setAppThemeState(next);
+      const isDark = isDarkAppTheme(next);
+      updateProfileSettings({
+        appTheme: next,
+        theme: isDark ? 'dark' : 'light',
+      }).catch(() => {});
+    },
+    [updateProfileSettings]
   );
 
   const toggleTheme = useCallback(() => {
-    const next = theme === 'light' ? 'dark' : 'light';
-    setTheme(next);
-    if (user) {
-      updateProfileSettings({ theme: next }).catch(() => {});
+    let next: AppThemeId;
+    if (isDarkAppTheme(appTheme)) {
+      const savedLight = localStorage.getItem(LAST_LIGHT_KEY) as AppThemeId | null;
+      next = savedLight && VALID_THEMES.includes(savedLight) && !isDarkAppTheme(savedLight) ? savedLight : 'alabaster';
+    } else {
+      const savedDark = localStorage.getItem(LAST_DARK_KEY) as AppThemeId | null;
+      next = savedDark && VALID_THEMES.includes(savedDark) && isDarkAppTheme(savedDark) ? savedDark : 'night';
     }
-  }, [theme, user, updateProfileSettings]);
+    setAppTheme(next);
+  }, [appTheme, setAppTheme]);
 
   const signIn = useCallback(async () => {
-    await signInWithGoogle();
-  }, []);
+    const logged = await signInWithGoogle();
+    if (logged?.user) {
+      setSyncMode('firebase');
+      await loadUserWorkspaceFromFirebase(logged.user);
+    }
+  }, [setSyncMode, loadUserWorkspaceFromFirebase]);
 
   const signOut = useCallback(async () => {
     await signOutUser();
-  }, []);
+    setSyncMode('local');
+    showToast('Déconnecté — vos données locales restent disponibles.');
+  }, [setSyncMode, showToast]);
 
   // --- GOALS ---
   const saveGoal = useCallback(
     async (data: Omit<SpiritualGoal, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = existingId || generateDocId('goal');
-      const path = `users/${user.uid}/goals/${id}`;
-      const payload = cleanPayload({
-        title: data.title.trim().slice(0, 160),
-        category: data.category,
-        description: (data.description || '').slice(0, 1000),
-        targetValue: Math.max(1, Math.min(10000, Number(data.targetValue) || 1)),
-        currentValue: Math.max(0, Math.min(10000, Number(data.currentValue) || 0)),
-        unit: (data.unit || '').slice(0, 40),
-        deadline: (data.deadline || '').slice(0, 10),
-        reminderTime: (data.reminderTime || '').slice(0, 5),
-        status: data.status,
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setGoals((prev) =>
-            sortByDateDesc(
-              prev.map((g) => (g.id === id ? { ...g, ...data, id, ownerId: user.uid } : g))
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setGoals((prev) =>
-            [{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev]
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const nowIso = new Date().toISOString();
+      const entry: SpiritualGoal = { ...data, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setGoals((prev) => sortByDateDesc(prev.map((g) => (g.id === id ? { ...g, ...entry } : g))));
+      } else {
+        setGoals((prev) => [{ ...entry, createdAt: nowIso }, ...prev]);
       }
+      await safeCloudOp('goal', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/goals/${id}`;
+        const payload = cleanPayload({
+          title: data.title.trim().slice(0, 160),
+          category: (data.category || 'bible').trim().slice(0, 60),
+          description: (data.description || '').slice(0, 1000),
+          targetValue: Math.max(1, Math.min(10000, Number(data.targetValue) || 1)),
+          currentValue: Math.max(0, Math.min(10000, Number(data.currentValue) || 0)),
+          unit: (data.unit || '').slice(0, 40),
+          deadline: (data.deadline || '').slice(0, 10),
+          reminderTime: (data.reminderTime || '').slice(0, 5),
+          status: data.status,
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateGoalProgress = useCallback(
     async (goal: SpiritualGoal, nextValue: number) => {
-      if (!user) return;
       const clamped = Math.max(0, Math.min(10000, nextValue));
       const nextStatus = clamped >= goal.targetValue ? 'completed' : 'active';
-      const path = `users/${user.uid}/goals/${goal.id}`;
-      try {
-        await updateDoc(doc(db, path), {
+      setGoals((prev) =>
+        prev.map((g) => (g.id === goal.id ? { ...g, currentValue: clamped, status: nextStatus } : g))
+      );
+      await safeCloudOp('goalProgress', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/goals/${goal.id}`), {
           currentValue: clamped,
           status: nextStatus,
           updatedAt: serverTimestamp(),
         });
-        setGoals((prev) =>
-          prev.map((g) =>
-            g.id === goal.id ? { ...g, currentValue: clamped, status: nextStatus } : g
-          )
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeGoal = useCallback(
     async (goalId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/goals/${goalId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setGoals((prev) => prev.filter((g) => g.id !== goalId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setGoals((prev) => prev.filter((g) => g.id !== goalId));
+      await safeCloudOp('removeGoal', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/goals/${goalId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- GRATITUDE ---
   const saveGratitude = useCallback(
     async (data: Omit<GratitudeEntry, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = existingId || generateDocId('grat');
-      const path = `users/${user.uid}/gratitude/${id}`;
-      const payload = cleanPayload({
-        date: data.date.slice(0, 10),
-        thanks: data.thanks.trim().slice(0, 2000),
-        blessings: (data.blessings || '').slice(0, 2000),
-        positiveEvents: (data.positiveEvents || '').slice(0, 2000),
-        answeredPrayers: (data.answeredPrayers || '').slice(0, 2000),
-        lessonsLearned: (data.lessonsLearned || '').slice(0, 2000),
-        personalNote: (data.personalNote || '').slice(0, 2000),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setGratitude((prev) =>
-            sortByDateDesc(
-              prev.map((g) => (g.id === id ? { ...g, ...data, id, ownerId: user.uid } : g))
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setGratitude((prev) =>
-            sortByDateDesc([{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const nowIso = new Date().toISOString();
+      const entry: GratitudeEntry = { ...data, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setGratitude((prev) => sortByDateDesc(prev.map((g) => (g.id === id ? { ...g, ...entry } : g))));
+      } else {
+        setGratitude((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('gratitude', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/gratitude/${id}`;
+        const payload = cleanPayload({
+          date: data.date.slice(0, 10),
+          thanks: data.thanks.trim().slice(0, 2000),
+          blessings: (data.blessings || '').slice(0, 2000),
+          positiveEvents: (data.positiveEvents || '').slice(0, 2000),
+          answeredPrayers: (data.answeredPrayers || '').slice(0, 2000),
+          lessonsLearned: (data.lessonsLearned || '').slice(0, 2000),
+          personalNote: (data.personalNote || '').slice(0, 2000),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const removeGratitude = useCallback(
     async (entryId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/gratitude/${entryId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setGratitude((prev) => prev.filter((g) => g.id !== entryId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setGratitude((prev) => prev.filter((g) => g.id !== entryId));
+      await safeCloudOp('removeGratitude', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/gratitude/${entryId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // --- DIALOGUES (TWO-WAY JOURNALING) ---
+  // --- DIALOGUES ---
   const saveDialogue = useCallback(
     async (data: Omit<TwoWayDialogue, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = existingId || generateDocId('dlg');
-      const path = `users/${user.uid}/dialogues/${id}`;
-      const payload = cleanPayload({
-        title: data.title.trim().slice(0, 160),
-        date: data.date.slice(0, 10),
-        scriptureRef: (data.scriptureRef || '').slice(0, 160),
-        prayerPart: data.prayerPart.trim().slice(0, 5000),
-        worries: (data.worries || '').slice(0, 3000),
-        impressions: (data.impressions || '').slice(0, 3000),
-        understanding: (data.understanding || '').slice(0, 5000),
-        principles: (data.principles || '').slice(0, 3000),
-        actions: (data.actions || '').slice(0, 3000),
-        deeperQuestions: (data.deeperQuestions || '').slice(0, 3000),
-        aiReflection: (data.aiReflection || '').slice(0, 6000),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setDialogues((prev) =>
-            sortByDateDesc(
-              prev.map((d) => (d.id === id ? { ...d, ...data, id, ownerId: user.uid } : d))
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setDialogues((prev) =>
-            sortByDateDesc([{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const nowIso = new Date().toISOString();
+      const entry: TwoWayDialogue = { ...data, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setDialogues((prev) => sortByDateDesc(prev.map((d) => (d.id === id ? { ...d, ...entry } : d))));
+      } else {
+        setDialogues((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('dialogue', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/dialogues/${id}`;
+        const payload = cleanPayload({
+          title: data.title.trim().slice(0, 160),
+          date: data.date.slice(0, 10),
+          scriptureRef: (data.scriptureRef || '').slice(0, 160),
+          prayerPart: data.prayerPart.trim().slice(0, 5000),
+          worries: (data.worries || '').slice(0, 3000),
+          impressions: (data.impressions || '').slice(0, 3000),
+          understanding: (data.understanding || '').slice(0, 5000),
+          principles: (data.principles || '').slice(0, 3000),
+          actions: (data.actions || '').slice(0, 3000),
+          deeperQuestions: (data.deeperQuestions || '').slice(0, 3000),
+          aiReflection: (data.aiReflection || '').slice(0, 6000),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateDialogueAiReflection = useCallback(
     async (dialogueId: string, aiReflection: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/dialogues/${dialogueId}`;
-      try {
-        await updateDoc(doc(db, path), {
-          aiReflection: aiReflection.slice(0, 6000),
+      const safe = aiReflection.slice(0, 6000);
+      setDialogues((prev) => prev.map((d) => (d.id === dialogueId ? { ...d, aiReflection: safe } : d)));
+      await safeCloudOp('dialogueAi', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/dialogues/${dialogueId}`), {
+          aiReflection: safe,
           updatedAt: serverTimestamp(),
         });
-        setDialogues((prev) =>
-          prev.map((d) => (d.id === dialogueId ? { ...d, aiReflection: aiReflection.slice(0, 6000) } : d))
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeDialogue = useCallback(
     async (dialogueId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/dialogues/${dialogueId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setDialogues((prev) => prev.filter((d) => d.id !== dialogueId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setDialogues((prev) => prev.filter((d) => d.id !== dialogueId));
+      await safeCloudOp('removeDialogue', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/dialogues/${dialogueId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- PRAYERS ---
   const savePrayer = useCallback(
     async (data: Omit<PrayerRequest, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = existingId || generateDocId('pray');
-      const path = `users/${user.uid}/prayers/${id}`;
-      const payload = cleanPayload({
-        title: data.title.trim().slice(0, 160),
-        category: data.category.trim().slice(0, 60),
-        description: (data.description || '').slice(0, 3000),
-        priority: data.priority,
-        status: data.status,
-        reminderDate: (data.reminderDate || '').slice(0, 10),
-        answeredDate: (data.answeredDate || '').slice(0, 10),
-        testimonyId: (data.testimonyId || '').slice(0, 128),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setPrayers((prev) =>
-            sortByDateDesc(
-              prev.map((p) => (p.id === id ? { ...p, ...data, id, ownerId: user.uid } : p))
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setPrayers((prev) =>
-            [{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev]
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const nowIso = new Date().toISOString();
+      const entry: PrayerRequest = { ...data, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setPrayers((prev) => sortByDateDesc(prev.map((p) => (p.id === id ? { ...p, ...entry } : p))));
+      } else {
+        setPrayers((prev) => [{ ...entry, createdAt: nowIso }, ...prev]);
       }
+      await safeCloudOp('prayer', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/prayers/${id}`;
+        const payload = cleanPayload({
+          title: data.title.trim().slice(0, 160),
+          category: data.category.trim().slice(0, 60),
+          description: (data.description || '').slice(0, 3000),
+          priority: data.priority,
+          status: data.status,
+          reminderDate: (data.reminderDate || '').slice(0, 10),
+          answeredDate: (data.answeredDate || '').slice(0, 10),
+          testimonyId: (data.testimonyId || '').slice(0, 128),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const markPrayerAnswered = useCallback(
     async (prayerId: string, testimonyId?: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/prayers/${prayerId}`;
       const answeredDate = todayIso();
-      const patch = cleanPayload({
-        status: 'answered',
-        answeredDate,
-        testimonyId: testimonyId ? testimonyId.slice(0, 128) : undefined,
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        await updateDoc(doc(db, path), patch);
-        setPrayers((prev) =>
-          prev.map((p) =>
-            p.id === prayerId
-              ? { ...p, status: 'answered', answeredDate, ...(testimonyId ? { testimonyId } : {}) }
-              : p
-          )
+      setPrayers((prev) =>
+        prev.map((p) =>
+          p.id === prayerId
+            ? { ...p, status: 'answered', answeredDate, ...(testimonyId ? { testimonyId } : {}) }
+            : p
+        )
+      );
+      await safeCloudOp('prayerAnswered', async () => {
+        if (!user) return;
+        await updateDoc(
+          doc(db, `users/${user.uid}/prayers/${prayerId}`),
+          cleanPayload({
+            status: 'answered',
+            answeredDate,
+            testimonyId: testimonyId ? testimonyId.slice(0, 128) : undefined,
+            updatedAt: serverTimestamp(),
+          })
         );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removePrayer = useCallback(
     async (prayerId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/prayers/${prayerId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setPrayers((prev) => prev.filter((p) => p.id !== prayerId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setPrayers((prev) => prev.filter((p) => p.id !== prayerId));
+      await safeCloudOp('removePrayer', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/prayers/${prayerId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- TESTIMONIES ---
   const saveTestimony = useCallback(
     async (data: Omit<Testimony, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = existingId || generateDocId('test');
-      const path = `users/${user.uid}/testimonies/${id}`;
-      const payload = cleanPayload({
-        title: data.title.trim().slice(0, 160),
-        category: data.category.trim().slice(0, 60),
-        date: data.date.slice(0, 10),
-        content: data.content.trim().slice(0, 8000),
-        scriptureRef: (data.scriptureRef || '').slice(0, 160),
-        prayerId: (data.prayerId || '').slice(0, 128),
-        attachmentName: (data.attachmentName || '').slice(0, 160),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setTestimonies((prev) =>
-            sortByDateDesc(
-              prev.map((t) => (t.id === id ? { ...t, ...data, id, ownerId: user.uid } : t))
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setTestimonies((prev) =>
-            sortByDateDesc([{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const nowIso = new Date().toISOString();
+      const entry: Testimony = { ...data, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setTestimonies((prev) => sortByDateDesc(prev.map((t) => (t.id === id ? { ...t, ...entry } : t))));
+      } else {
+        setTestimonies((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('testimony', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/testimonies/${id}`;
+        const payload = cleanPayload({
+          title: data.title.trim().slice(0, 160),
+          category: data.category.trim().slice(0, 60),
+          date: data.date.slice(0, 10),
+          content: data.content.trim().slice(0, 8000),
+          scriptureRef: (data.scriptureRef || '').slice(0, 160),
+          prayerId: (data.prayerId || '').slice(0, 128),
+          attachmentName: (data.attachmentName || '').slice(0, 160),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const removeTestimony = useCallback(
     async (testimonyId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/testimonies/${testimonyId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setTestimonies((prev) => prev.filter((t) => t.id !== testimonyId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setTestimonies((prev) => prev.filter((t) => t.id !== testimonyId));
+      await safeCloudOp('removeTestimony', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/testimonies/${testimonyId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- BOOKS ---
   const createBookMeta = useCallback(
     async (data: Omit<BookMetadata, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, customId?: string) => {
-      if (!user) throw new Error('Non connecté');
       const id = customId || generateDocId('book');
-      const path = `users/${user.uid}/books/${id}`;
+      const nowIso = new Date().toISOString();
       const safeTitle = (data.title || '').trim().slice(0, 240) || 'Livre sans titre';
       const safeAuthor = (data.author || '').trim().slice(0, 160) || 'Auteur inconnu';
       const safeRatio =
@@ -892,71 +1228,77 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const safeChapterCount = Math.max(1, Math.min(2000, Math.round(data.chapterCount || 1)));
       const safeLastChapter = Math.max(0, Math.min(2000, Math.round(data.lastChapterIndex || 0)));
       const safeProgress = Math.max(0, Math.min(100, Math.round(data.progressPercent || 0)));
-      const payload = cleanPayload({
-        ownerId: user.uid,
-        title: safeTitle,
-        author: safeAuthor,
-        theme: (data.theme || '').trim().slice(0, 80),
-        category: (data.category || '').trim().slice(0, 80),
-        chapterCount: safeChapterCount,
-        lastChapterIndex: safeLastChapter,
-        lastScrollRatio: safeRatio,
-        progressPercent: safeProgress,
-        isFavorite: Boolean(data.isFavorite),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        await setDoc(doc(db, path), payload);
-        setBooks((prev) =>
-          [{ ...data, id, ownerId: user.uid, updatedAt: new Date().toISOString() }, ...prev]
+      setBooks((prev) => [
+        {
+          ...data,
+          id,
+          ownerId,
+          title: safeTitle,
+          author: safeAuthor,
+          chapterCount: safeChapterCount,
+          lastChapterIndex: safeLastChapter,
+          lastScrollRatio: safeRatio,
+          progressPercent: safeProgress,
+          updatedAt: nowIso,
+          createdAt: nowIso,
+        },
+        ...prev,
+      ]);
+      await safeCloudOp('createBook', async () => {
+        if (!user) return;
+        await setDoc(
+          doc(db, `users/${user.uid}/books/${id}`),
+          cleanPayload({
+            ownerId: user.uid,
+            title: safeTitle,
+            author: safeAuthor,
+            theme: (data.theme || '').trim().slice(0, 80),
+            category: (data.category || '').trim().slice(0, 80),
+            chapterCount: safeChapterCount,
+            lastChapterIndex: safeLastChapter,
+            lastScrollRatio: safeRatio,
+            progressPercent: safeProgress,
+            isFavorite: Boolean(data.isFavorite),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
         );
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateBookProgress = useCallback(
     async (bookId: string, chapterIndex: number, scrollRatio: number, progressPercent: number) => {
-      if (!user) return;
-      const path = `users/${user.uid}/books/${bookId}`;
       const chIdx = Math.max(0, Math.min(2000, Math.round(chapterIndex)));
       const ratio = Math.max(0, Math.min(1, Number(scrollRatio.toFixed(3))));
       const pct = Math.max(0, Math.min(100, Math.round(progressPercent)));
-      try {
-        await updateDoc(doc(db, path), {
+      setBooks((prev) =>
+        prev.map((b) =>
+          b.id === bookId ? { ...b, lastChapterIndex: chIdx, lastScrollRatio: ratio, progressPercent: pct } : b
+        )
+      );
+      await safeCloudOp('bookProgress', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/books/${bookId}`), {
           lastChapterIndex: chIdx,
           lastScrollRatio: ratio,
           progressPercent: pct,
           updatedAt: serverTimestamp(),
         });
-        setBooks((prev) =>
-          prev.map((b) =>
-            b.id === bookId
-              ? { ...b, lastChapterIndex: chIdx, lastScrollRatio: ratio, progressPercent: pct }
-              : b
-          )
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const updateBookDetails = useCallback(
-    async (
-      bookId: string,
-      patch: Pick<BookMetadata, 'title' | 'author' | 'theme' | 'category' | 'isFavorite'>
-    ) => {
-      if (!user) return;
-      const path = `users/${user.uid}/books/${bookId}`;
-      try {
+    async (bookId: string, patch: Pick<BookMetadata, 'title' | 'author' | 'theme' | 'category' | 'isFavorite'>) => {
+      setBooks((prev) => prev.map((b) => (b.id === bookId ? { ...b, ...patch } : b)));
+      await safeCloudOp('bookDetails', async () => {
+        if (!user) return;
         await updateDoc(
-          doc(db, path),
+          doc(db, `users/${user.uid}/books/${bookId}`),
           cleanPayload({
             title: (patch.title || '').trim().slice(0, 240) || 'Livre sans titre',
             author: (patch.author || '').trim().slice(0, 160) || 'Auteur inconnu',
@@ -966,162 +1308,180 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             updatedAt: serverTimestamp(),
           })
         );
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? { ...b, ...patch } : b)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const toggleBookFavorite = useCallback(
     async (book: BookMetadata) => {
-      if (!user) return;
       const next = !book.isFavorite;
-      const path = `users/${user.uid}/books/${book.id}`;
-      try {
-        await updateDoc(doc(db, path), { isFavorite: next, updatedAt: serverTimestamp() });
-        setBooks((prev) => prev.map((b) => (b.id === book.id ? { ...b, isFavorite: next } : b)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? { ...b, isFavorite: next } : b)));
+      await safeCloudOp('bookFav', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/books/${book.id}`), {
+          isFavorite: next,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeBook = useCallback(
     async (bookId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/books/${bookId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        await deleteEpubFile(bookId).catch(() => {});
-        setBooks((prev) => prev.filter((b) => b.id !== bookId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setBooks((prev) => prev.filter((b) => b.id !== bookId));
+      await deleteEpubFile(bookId).catch(() => {});
+      await safeCloudOp('removeBook', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/books/${bookId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- ANNOTATIONS ---
   const loadBookAnnotations = useCallback(
     async (bookId: string): Promise<BookAnnotation[]> => {
-      if (!user) return [];
-      const path = `users/${user.uid}/books/${bookId}/annotations`;
+      const local = loadLocalBookAnnotations(bookId);
+      if (!useFirebaseRemote || !user || !navigator.onLine) return sortByDateDesc(local);
       try {
-        const q = query(collection(db, path), where('ownerId', '==', user.uid), limit(200));
+        const q = query(
+          collection(db, `users/${user.uid}/books/${bookId}/annotations`),
+          where('ownerId', '==', user.uid),
+          limit(200)
+        );
         const res = await getDocs(q);
-        return sortByDateDesc(res.docs.map((d) => ({ id: d.id, ...d.data() } as BookAnnotation)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        const remote = res.docs.map((d) => ({ id: d.id, ...d.data() } as BookAnnotation));
+        const map = new Map<string, BookAnnotation>();
+        local.forEach((a) => map.set(a.id, a));
+        remote.forEach((a) => map.set(a.id, a));
+        const merged = sortByDateDesc(Array.from(map.values()));
+        saveLocalBookAnnotations(bookId, merged);
+        return merged;
+      } catch {
+        return sortByDateDesc(local);
       }
     },
-    [user]
+    [useFirebaseRemote, user]
   );
 
   const addBookAnnotation = useCallback(
     async (bookId: string, data: Omit<BookAnnotation, 'id' | 'ownerId' | 'createdAt'>): Promise<BookAnnotation> => {
-      if (!user) throw new Error('Non connecté');
       const id = generateDocId('ann');
-      const path = `users/${user.uid}/books/${bookId}/annotations/${id}`;
-      const payload = cleanPayload({
-        ownerId: user.uid,
-        type: data.type,
-        chapterIndex: Math.max(0, Math.min(2000, Math.round(data.chapterIndex))),
-        chapterTitle: data.chapterTitle.trim().slice(0, 200),
-        quote: (data.quote || '').slice(0, 2000),
-        note: (data.note || '').slice(0, 3000),
-        color: data.color || 'amber',
-        createdAt: serverTimestamp(),
+      const created: BookAnnotation = { ...data, id, ownerId, createdAt: new Date().toISOString() };
+      const local = loadLocalBookAnnotations(bookId);
+      saveLocalBookAnnotations(bookId, [created, ...local]);
+      await safeCloudOp('bookAnn', async () => {
+        if (!user) return;
+        await setDoc(
+          doc(db, `users/${user.uid}/books/${bookId}/annotations/${id}`),
+          cleanPayload({
+            ownerId: user.uid,
+            type: data.type,
+            chapterIndex: Math.max(0, Math.min(2000, Math.round(data.chapterIndex))),
+            chapterTitle: data.chapterTitle.trim().slice(0, 200),
+            quote: (data.quote || '').slice(0, 2000),
+            note: (data.note || '').slice(0, 3000),
+            color: data.color || 'amber',
+            createdAt: serverTimestamp(),
+          })
+        );
       });
-      try {
-        await setDoc(doc(db, path), payload);
-        return { ...data, id, ownerId: user.uid, createdAt: new Date().toISOString() };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      return created;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const removeBookAnnotation = useCallback(
     async (bookId: string, annotationId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/books/${bookId}/annotations/${annotationId}`;
-      try {
-        await deleteDoc(doc(db, path));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      const local = loadLocalBookAnnotations(bookId).filter((a) => a.id !== annotationId);
+      saveLocalBookAnnotations(bookId, local);
+      await safeCloudOp('removeBookAnn', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/books/${bookId}/annotations/${annotationId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- ANALYSES ---
   const loadBookAnalyses = useCallback(
     async (bookId: string): Promise<BookAnalysis[]> => {
-      if (!user) return [];
-      const path = `users/${user.uid}/books/${bookId}/analyses`;
+      const local = loadLocalBookAnalyses(bookId);
+      if (!useFirebaseRemote || !user || !navigator.onLine) return sortByDateDesc(local);
       try {
-        const q = query(collection(db, path), where('ownerId', '==', user.uid), limit(100));
+        const q = query(
+          collection(db, `users/${user.uid}/books/${bookId}/analyses`),
+          where('ownerId', '==', user.uid),
+          limit(100)
+        );
         const res = await getDocs(q);
-        return sortByDateDesc(res.docs.map((d) => ({ id: d.id, ...d.data() } as BookAnalysis)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        const remote = res.docs.map((d) => ({ id: d.id, ...d.data() } as BookAnalysis));
+        const map = new Map<string, BookAnalysis>();
+        local.forEach((a) => map.set(a.id, a));
+        remote.forEach((a) => map.set(a.id, a));
+        const merged = sortByDateDesc(Array.from(map.values()));
+        saveLocalBookAnalyses(bookId, merged);
+        return merged;
+      } catch {
+        return sortByDateDesc(local);
       }
     },
-    [user]
+    [useFirebaseRemote, user]
   );
 
   const addBookAnalysis = useCallback(
     async (bookId: string, data: Omit<BookAnalysis, 'id' | 'ownerId' | 'createdAt'>): Promise<BookAnalysis> => {
-      if (!user) throw new Error('Non connecté');
       const id = generateDocId('anl');
-      const path = `users/${user.uid}/books/${bookId}/analyses/${id}`;
-      const payload = cleanPayload({
-        ownerId: user.uid,
-        kind: data.kind,
-        chapterIndex: data.chapterIndex !== undefined ? Math.max(0, Math.round(data.chapterIndex)) : undefined,
-        chapterTitle: data.chapterTitle ? data.chapterTitle.slice(0, 200) : undefined,
-        authorIdeas: data.authorIdeas.slice(0, 8000),
-        bibleReferences: data.bibleReferences.slice(0, 5000),
-        aiInsights: data.aiInsights.slice(0, 8000),
-        createdAt: serverTimestamp(),
+      const created: BookAnalysis = { ...data, id, ownerId, createdAt: new Date().toISOString() };
+      const local = loadLocalBookAnalyses(bookId);
+      saveLocalBookAnalyses(bookId, [created, ...local]);
+      await safeCloudOp('bookAna', async () => {
+        if (!user) return;
+        await setDoc(
+          doc(db, `users/${user.uid}/books/${bookId}/analyses/${id}`),
+          cleanPayload({
+            ownerId: user.uid,
+            kind: data.kind,
+            chapterIndex: data.chapterIndex !== undefined ? Math.max(0, Math.round(data.chapterIndex)) : undefined,
+            chapterTitle: data.chapterTitle ? data.chapterTitle.slice(0, 200) : undefined,
+            authorIdeas: data.authorIdeas.slice(0, 8000),
+            bibleReferences: data.bibleReferences.slice(0, 5000),
+            aiInsights: data.aiInsights.slice(0, 8000),
+            createdAt: serverTimestamp(),
+          })
+        );
       });
-      try {
-        await setDoc(doc(db, path), payload);
-        return { ...data, id, ownerId: user.uid, createdAt: new Date().toISOString() };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      return created;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const removeBookAnalysis = useCallback(
     async (bookId: string, analysisId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/books/${bookId}/analyses/${analysisId}`;
-      try {
-        await deleteDoc(doc(db, path));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      const local = loadLocalBookAnalyses(bookId).filter((a) => a.id !== analysisId);
+      saveLocalBookAnalyses(bookId, local);
+      await safeCloudOp('removeBookAna', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/books/${bookId}/analyses/${analysisId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   // --- CONVERSATIONS & MESSAGES ---
   const createConversation = useCallback(
     async (title: string, topic?: string): Promise<AiConversation> => {
-      if (!user) throw new Error('Non connecté');
       const id = generateDocId('conv');
-      const path = `users/${user.uid}/conversations/${id}`;
       const cleanTitle = title.trim().slice(0, 160) || 'Nouvelle réflexion';
-      try {
+      const nowIso = new Date().toISOString();
+      const conv: AiConversation = { id, ownerId, title: cleanTitle, topic, createdAt: nowIso, updatedAt: nowIso };
+      setConversations((prev) => [conv, ...prev]);
+      await safeCloudOp('createConv', async () => {
+        if (!user) return;
         await setDoc(
-          doc(db, path),
+          doc(db, `users/${user.uid}/conversations/${id}`),
           cleanPayload({
             ownerId: user.uid,
             title: cleanTitle,
@@ -1130,64 +1490,62 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             updatedAt: serverTimestamp(),
           })
         );
-        const conv: AiConversation = {
-          id,
-          ownerId: user.uid,
-          title: cleanTitle,
-          topic,
-          updatedAt: new Date().toISOString(),
-        };
-        setConversations((prev) => [conv, ...prev]);
-        return conv;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      });
+      return conv;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const renameConversation = useCallback(
     async (conversationId: string, title: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/conversations/${conversationId}`;
       const cleanTitle = title.trim().slice(0, 160);
-      try {
-        await updateDoc(doc(db, path), { title: cleanTitle, updatedAt: serverTimestamp() });
-        setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, title: cleanTitle } : c)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setConversations((prev) => prev.map((c) => (c.id === conversationId ? { ...c, title: cleanTitle } : c)));
+      await safeCloudOp('renameConv', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/conversations/${conversationId}`), {
+          title: cleanTitle,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeConversation = useCallback(
     async (conversationId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/conversations/${conversationId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setConversations((prev) => prev.filter((c) => c.id !== conversationId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+      saveLocalMessages(conversationId, []);
+      await safeCloudOp('removeConv', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/conversations/${conversationId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const loadMessages = useCallback(
     async (conversationId: string): Promise<AiMessage[]> => {
-      if (!user) return [];
-      const path = `users/${user.uid}/conversations/${conversationId}/messages`;
+      const local = loadLocalMessages(conversationId);
+      if (!useFirebaseRemote || !user || !navigator.onLine) return sortByTimeAsc(local);
       try {
-        const q = query(collection(db, path), where('ownerId', '==', user.uid), limit(150));
+        const q = query(
+          collection(db, `users/${user.uid}/conversations/${conversationId}/messages`),
+          where('ownerId', '==', user.uid),
+          limit(150)
+        );
         const res = await getDocs(q);
-        return sortByTimeAsc(res.docs.map((d) => ({ id: d.id, ...d.data() } as AiMessage)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.LIST, path);
+        const remote = res.docs.map((d) => ({ id: d.id, ...d.data() } as AiMessage));
+        const map = new Map<string, AiMessage>();
+        local.forEach((m) => map.set(m.id, m));
+        remote.forEach((m) => map.set(m.id, m));
+        const merged = sortByTimeAsc(Array.from(map.values()));
+        saveLocalMessages(conversationId, merged);
+        return merged;
+      } catch {
+        return sortByTimeAsc(local);
       }
     },
-    [user]
+    [useFirebaseRemote, user]
   );
 
   const addMessage = useCallback(
@@ -1197,13 +1555,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       content: string,
       sharedSources?: string[]
     ): Promise<AiMessage> => {
-      if (!user) throw new Error('Non connecté');
       const id = generateDocId('msg');
-      const path = `users/${user.uid}/conversations/${conversationId}/messages/${id}`;
       const safeSources = (sharedSources || []).slice(0, 8).map((s) => s.slice(0, 40));
-      try {
+      const msg: AiMessage = {
+        id,
+        ownerId,
+        role,
+        content: content.slice(0, 16000),
+        sharedSources: safeSources,
+        createdAt: new Date().toISOString(),
+      };
+      const local = loadLocalMessages(conversationId);
+      saveLocalMessages(conversationId, [...local, msg]);
+      await safeCloudOp('addMsg', async () => {
+        if (!user) return;
         await setDoc(
-          doc(db, path),
+          doc(db, `users/${user.uid}/conversations/${conversationId}/messages/${id}`),
           cleanPayload({
             ownerId: user.uid,
             role,
@@ -1212,19 +1579,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             createdAt: serverTimestamp(),
           })
         );
-        return {
-          id,
-          ownerId: user.uid,
-          role,
-          content: content.slice(0, 16000),
-          sharedSources: safeSources,
-          createdAt: new Date().toISOString(),
-        };
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      });
+      return msg;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   // --- BIBLES ---
@@ -1233,286 +1591,246 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       data: Omit<BibleVersionMeta, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
       customId?: string
     ) => {
-      if (!user) throw new Error('Non connecté');
       const id = customId || generateDocId('bible');
-      const path = `users/${user.uid}/bibles/${id}`;
       const safeName = (data.name || '').trim().slice(0, 120) || 'Bible importée';
       const safeFormat = (data.format || 'JSON').trim().slice(0, 40) || 'JSON';
       const safeLang = (data.language || 'fr').trim().slice(0, 20) || 'fr';
       const safeBookCount = Math.max(1, Math.min(200, Math.round(data.bookCount || 1)));
       const safeVerseCount = Math.max(1, Math.min(60000, Math.round(data.verseCount || 1)));
-      const payload = cleanPayload({
-        ownerId: user.uid,
-        name: safeName,
-        description: (data.description || '').trim().slice(0, 400),
-        language: safeLang,
-        format: safeFormat,
-        bookCount: safeBookCount,
-        verseCount: safeVerseCount,
-        isFavorite: Boolean(data.isFavorite),
-        lastBookNumber:
-          typeof data.lastBookNumber === 'number' && Number.isFinite(data.lastBookNumber)
-            ? Math.max(1, Math.min(2000, Math.round(data.lastBookNumber)))
-            : undefined,
-        lastChapter:
-          typeof data.lastChapter === 'number' && Number.isFinite(data.lastChapter)
-            ? Math.max(1, Math.min(200, Math.round(data.lastChapter)))
-            : undefined,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        await setDoc(doc(db, path), payload);
-        setBibles((prev) => [
-          {
-            ...data,
+      const nowIso = new Date().toISOString();
+      setBibles((prev) => [
+        {
+          ...data,
+          name: safeName,
+          format: safeFormat,
+          language: safeLang,
+          bookCount: safeBookCount,
+          verseCount: safeVerseCount,
+          id,
+          ownerId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        },
+        ...prev.filter((b) => b.id !== id),
+      ]);
+      await safeCloudOp('createBible', async () => {
+        if (!user) return;
+        await setDoc(
+          doc(db, `users/${user.uid}/bibles/${id}`),
+          cleanPayload({
+            ownerId: user.uid,
             name: safeName,
-            format: safeFormat,
+            description: (data.description || '').trim().slice(0, 400),
             language: safeLang,
+            format: safeFormat,
             bookCount: safeBookCount,
             verseCount: safeVerseCount,
-            id,
-            ownerId: user.uid,
-            updatedAt: new Date().toISOString(),
-          },
-          ...prev,
-        ]);
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+            isFavorite: Boolean(data.isFavorite),
+            lastBookNumber:
+              typeof data.lastBookNumber === 'number' && Number.isFinite(data.lastBookNumber)
+                ? Math.max(1, Math.min(2000, Math.round(data.lastBookNumber)))
+                : undefined,
+            lastChapter:
+              typeof data.lastChapter === 'number' && Number.isFinite(data.lastChapter)
+                ? Math.max(1, Math.min(200, Math.round(data.lastChapter)))
+                : undefined,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateBiblePosition = useCallback(
     async (bibleId: string, bookNumber: number, chapter: number) => {
-      if (!user) return;
-      const path = `users/${user.uid}/bibles/${bibleId}`;
       const safeBook = Math.max(1, Math.min(2000, Math.round(bookNumber)));
       const safeCh = Math.max(1, Math.min(200, Math.round(chapter)));
-      try {
-        await updateDoc(doc(db, path), {
+      setBibles((prev) =>
+        prev.map((b) => (b.id === bibleId ? { ...b, lastBookNumber: safeBook, lastChapter: safeCh } : b))
+      );
+      await safeCloudOp('biblePos', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/bibles/${bibleId}`), {
           lastBookNumber: safeBook,
           lastChapter: safeCh,
           updatedAt: serverTimestamp(),
         });
-        setBibles((prev) =>
-          prev.map((b) =>
-            b.id === bibleId ? { ...b, lastBookNumber: safeBook, lastChapter: safeCh } : b
-          )
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const toggleBibleFavorite = useCallback(
     async (bible: BibleVersionMeta) => {
-      if (!user) return;
       const next = !bible.isFavorite;
-      const path = `users/${user.uid}/bibles/${bible.id}`;
-      try {
-        await updateDoc(doc(db, path), { isFavorite: next, updatedAt: serverTimestamp() });
-        setBibles((prev) => prev.map((b) => (b.id === bible.id ? { ...b, isFavorite: next } : b)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setBibles((prev) => prev.map((b) => (b.id === bible.id ? { ...b, isFavorite: next } : b)));
+      await safeCloudOp('bibleFav', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/bibles/${bible.id}`), {
+          isFavorite: next,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeBible = useCallback(
     async (bibleId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/bibles/${bibleId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        await deleteBibleData(bibleId).catch(() => {});
-        setBibles((prev) => prev.filter((b) => b.id !== bibleId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setBibles((prev) => prev.filter((b) => b.id !== bibleId));
+      await deleteBibleData(bibleId).catch(() => {});
+      await safeCloudOp('removeBible', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/bibles/${bibleId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // --- BIBLE VERSE ANNOTATIONS ---
+  // --- BIBLE NOTES ---
   const addBibleNote = useCallback(
     async (data: Omit<BibleVerseAnnotation, 'id' | 'ownerId' | 'createdAt'>): Promise<BibleVerseAnnotation> => {
-      if (!user) throw new Error('Non connecté');
       const id = generateDocId('bn');
-      const path = `users/${user.uid}/bibleNotes/${id}`;
       const safeStart = Math.max(1, Math.min(250, Math.round(data.verseStart)));
       const safeEnd = Math.max(safeStart, Math.min(250, Math.round(data.verseEnd)));
-      const payload = cleanPayload({
-        ownerId: user.uid,
-        bibleId: data.bibleId.trim().slice(0, 128),
-        bibleName: data.bibleName.trim().slice(0, 120) || 'Bible',
-        bookNumber: Math.max(1, Math.min(2000, Math.round(data.bookNumber))),
-        chapter: Math.max(1, Math.min(200, Math.round(data.chapter))),
+      const created: BibleVerseAnnotation = {
+        ...data,
+        id,
+        ownerId,
         verseStart: safeStart,
         verseEnd: safeEnd,
-        refLabel: data.refLabel.trim().slice(0, 160),
-        textSnapshot: (data.textSnapshot || '').slice(0, 4000),
-        type: data.type,
-        color: data.color || 'amber',
-        note: (data.note || '').slice(0, 3000),
-        createdAt: serverTimestamp(),
+        createdAt: new Date().toISOString(),
+      };
+      setBibleNotes((prev) => [created, ...prev]);
+      await safeCloudOp('bibleNote', async () => {
+        if (!user) return;
+        await setDoc(
+          doc(db, `users/${user.uid}/bibleNotes/${id}`),
+          cleanPayload({
+            ownerId: user.uid,
+            bibleId: data.bibleId.trim().slice(0, 128),
+            bibleName: data.bibleName.trim().slice(0, 120) || 'Bible',
+            bookNumber: Math.max(1, Math.min(2000, Math.round(data.bookNumber))),
+            chapter: Math.max(1, Math.min(200, Math.round(data.chapter))),
+            verseStart: safeStart,
+            verseEnd: safeEnd,
+            refLabel: data.refLabel.trim().slice(0, 160),
+            textSnapshot: (data.textSnapshot || '').slice(0, 4000),
+            type: data.type,
+            color: data.color || 'amber',
+            note: (data.note || '').slice(0, 3000),
+            createdAt: serverTimestamp(),
+          })
+        );
       });
-      try {
-        await setDoc(doc(db, path), payload);
-        const created: BibleVerseAnnotation = {
-          ...data,
-          id,
-          ownerId: user.uid,
-          verseStart: safeStart,
-          verseEnd: safeEnd,
-          createdAt: new Date().toISOString(),
-        };
-        setBibleNotes((prev) => [created, ...prev]);
-        return created;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      return created;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const removeBibleNote = useCallback(
     async (noteId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/bibleNotes/${noteId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setBibleNotes((prev) => prev.filter((n) => n.id !== noteId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setBibleNotes((prev) => prev.filter((n) => n.id !== noteId));
+      await safeCloudOp('removeBibleNote', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/bibleNotes/${noteId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // --- PREACHING SERMONS ---
+  // --- SERMONS ---
   const saveSermon = useCallback(
-    async (
-      data: Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
-      existingId?: string
-    ) => {
-      if (!user) throw new Error('Non connecté');
+    async (data: Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
       const id = existingId || generateDocId('serm');
-      const path = `users/${user.uid}/sermons/${id}`;
+      const nowIso = new Date().toISOString();
       const safeTitle = (data.title || '').trim().slice(0, 200) || 'Prédication sans titre';
       const safeMinutes = Math.max(1, Math.min(240, Math.round(Number(data.targetMinutes) || 30)));
-      const payload = cleanPayload({
-        title: safeTitle,
-        status: data.status,
-        date: (data.date || '').slice(0, 10),
-        location: (data.location || '').slice(0, 160),
-        series: (data.series || '').slice(0, 120),
-        audience: (data.audience || '').slice(0, 120),
-        targetMinutes: safeMinutes,
-        scriptureRef: (data.scriptureRef || '').slice(0, 240),
-        scriptureText: (data.scriptureText || '').slice(0, 6000),
-        centralIdea: (data.centralIdea || '').slice(0, 1000),
-        introduction: (data.introduction || '').slice(0, 6000),
-        development: (data.development || '').slice(0, 16000),
-        illustrations: (data.illustrations || '').slice(0, 6000),
-        applications: (data.applications || '').slice(0, 6000),
-        conclusion: (data.conclusion || '').slice(0, 4000),
-        pulpitNotes: (data.pulpitNotes || '').slice(0, 4000),
-        aiSuggestions: (data.aiSuggestions || '').slice(0, 8000),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setSermons((prev) =>
-            sortByDateDesc(
-              prev.map((s) =>
-                s.id === id
-                  ? { ...s, ...data, title: safeTitle, targetMinutes: safeMinutes, id, ownerId: user.uid, updatedAt: new Date().toISOString() }
-                  : s
-              )
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setSermons((prev) =>
-            sortByDateDesc([
-              { ...data, title: safeTitle, targetMinutes: safeMinutes, id, ownerId: user.uid, updatedAt: new Date().toISOString() },
-              ...prev,
-            ])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+      const entry: Sermon = { ...data, title: safeTitle, targetMinutes: safeMinutes, id, ownerId, updatedAt: nowIso };
+      if (existingId) {
+        setSermons((prev) => sortByDateDesc(prev.map((s) => (s.id === id ? { ...s, ...entry } : s))));
+      } else {
+        setSermons((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('sermon', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/sermons/${id}`;
+        const payload = cleanPayload({
+          title: safeTitle,
+          status: data.status,
+          date: (data.date || '').slice(0, 10),
+          location: (data.location || '').slice(0, 160),
+          series: (data.series || '').slice(0, 120),
+          audience: (data.audience || '').slice(0, 120),
+          targetMinutes: safeMinutes,
+          scriptureRef: (data.scriptureRef || '').slice(0, 240),
+          scriptureText: (data.scriptureText || '').slice(0, 6000),
+          centralIdea: (data.centralIdea || '').slice(0, 1000),
+          introduction: (data.introduction || '').slice(0, 6000),
+          development: (data.development || '').slice(0, 16000),
+          illustrations: (data.illustrations || '').slice(0, 6000),
+          applications: (data.applications || '').slice(0, 6000),
+          conclusion: (data.conclusion || '').slice(0, 4000),
+          pulpitNotes: (data.pulpitNotes || '').slice(0, 4000),
+          aiSuggestions: (data.aiSuggestions || '').slice(0, 8000),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateSermonStatus = useCallback(
     async (sermonId: string, status: SermonStatus) => {
-      if (!user) return;
-      const path = `users/${user.uid}/sermons/${sermonId}`;
-      try {
-        await updateDoc(doc(db, path), { status, updatedAt: serverTimestamp() });
-        setSermons((prev) => prev.map((s) => (s.id === sermonId ? { ...s, status } : s)));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setSermons((prev) => prev.map((s) => (s.id === sermonId ? { ...s, status } : s)));
+      await safeCloudOp('sermonStatus', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/sermons/${sermonId}`), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const updateSermonAiSuggestions = useCallback(
     async (sermonId: string, aiSuggestions: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/sermons/${sermonId}`;
       const safe = aiSuggestions.slice(0, 8000);
-      try {
-        await updateDoc(doc(db, path), { aiSuggestions: safe, updatedAt: serverTimestamp() });
-        setSermons((prev) =>
-          prev.map((s) => (s.id === sermonId ? { ...s, aiSuggestions: safe } : s))
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setSermons((prev) => prev.map((s) => (s.id === sermonId ? { ...s, aiSuggestions: safe } : s)));
+      await safeCloudOp('sermonAi', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/sermons/${sermonId}`), {
+          aiSuggestions: safe,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeSermon = useCallback(
     async (sermonId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/sermons/${sermonId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        setSermons((prev) => prev.filter((s) => s.id !== sermonId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setSermons((prev) => prev.filter((s) => s.id !== sermonId));
+      await safeCloudOp('removeSermon', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/sermons/${sermonId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // --- SERMON LISTENING NOTES ---
+  // --- SERMON NOTES ---
   const saveSermonNote = useCallback(
-    async (
-      data: Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
-      existingId?: string
-    ) => {
-      if (!user) throw new Error('Non connecté');
+    async (data: Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
       const id = existingId || generateDocId('sn');
-      const path = `users/${user.uid}/sermonNotes/${id}`;
+      const nowIso = new Date().toISOString();
       const safeTitle = (data.title || '').trim().slice(0, 200) || 'Note de sermon';
       const safeCategory = (data.category || 'Culte dominical').trim().slice(0, 80) || 'Culte dominical';
       const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') ? data.date : todayIso();
@@ -1522,231 +1840,319 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         .slice(0, 30);
       const safeDur = Math.max(0, Math.min(43200, Math.round(Number(data.audioDurationSec) || 0)));
       const safeSize = Math.max(0, Math.min(524288000, Math.round(Number(data.audioSizeBytes) || 0)));
-      const payload = cleanPayload({
+      const entry: SermonNote = {
+        ...data,
         title: safeTitle,
-        speaker: (data.speaker || '').slice(0, 120),
-        church: (data.church || '').slice(0, 160),
-        series: (data.series || '').slice(0, 120),
         category: safeCategory,
         date: safeDate,
-        scriptureRef: (data.scriptureRef || '').slice(0, 200),
-        tags: (data.tags || '').slice(0, 240),
-        notes: (data.notes || '').slice(0, 16000),
-        aiSummary: (data.aiSummary || '').slice(0, 6000),
-        hasAudio: Boolean(data.hasAudio),
         audioDurationSec: safeDur,
         audioSizeBytes: safeSize,
-        audioMimeType: (data.audioMimeType || '').slice(0, 80),
-        markers: safeMarkers.length > 0 ? safeMarkers : undefined,
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setSermonNotes((prev) =>
-            sortByDateDesc(
-              prev.map((n) =>
-                n.id === id
-                  ? {
-                      ...n,
-                      ...data,
-                      title: safeTitle,
-                      category: safeCategory,
-                      date: safeDate,
-                      audioDurationSec: safeDur,
-                      audioSizeBytes: safeSize,
-                      markers: safeMarkers,
-                      id,
-                      ownerId: user.uid,
-                      updatedAt: new Date().toISOString(),
-                    }
-                  : n
-              )
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setSermonNotes((prev) =>
-            sortByDateDesc([
-              {
-                ...data,
-                title: safeTitle,
-                category: safeCategory,
-                date: safeDate,
-                audioDurationSec: safeDur,
-                audioSizeBytes: safeSize,
-                markers: safeMarkers,
-                id,
-                ownerId: user.uid,
-                updatedAt: new Date().toISOString(),
-              },
-              ...prev,
-            ])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+        markers: safeMarkers,
+        id,
+        ownerId,
+        updatedAt: nowIso,
+      };
+      if (existingId) {
+        setSermonNotes((prev) => sortByDateDesc(prev.map((n) => (n.id === id ? { ...n, ...entry } : n))));
+      } else {
+        setSermonNotes((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('sermonNote', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/sermonNotes/${id}`;
+        const payload = cleanPayload({
+          title: safeTitle,
+          speaker: (data.speaker || '').slice(0, 120),
+          church: (data.church || '').slice(0, 160),
+          series: (data.series || '').slice(0, 120),
+          category: safeCategory,
+          date: safeDate,
+          scriptureRef: (data.scriptureRef || '').slice(0, 200),
+          tags: (data.tags || '').slice(0, 240),
+          notes: (data.notes || '').slice(0, 16000),
+          aiSummary: (data.aiSummary || '').slice(0, 6000),
+          hasAudio: Boolean(data.hasAudio),
+          audioDurationSec: safeDur,
+          audioSizeBytes: safeSize,
+          audioMimeType: (data.audioMimeType || '').slice(0, 80),
+          markers: safeMarkers.length > 0 ? safeMarkers : undefined,
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateSermonNoteAiSummary = useCallback(
     async (noteId: string, aiSummary: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/sermonNotes/${noteId}`;
       const safe = aiSummary.slice(0, 6000);
-      try {
-        await updateDoc(doc(db, path), { aiSummary: safe, updatedAt: serverTimestamp() });
-        setSermonNotes((prev) =>
-          prev.map((n) => (n.id === noteId ? { ...n, aiSummary: safe } : n))
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setSermonNotes((prev) => prev.map((n) => (n.id === noteId ? { ...n, aiSummary: safe } : n)));
+      await safeCloudOp('sermonNoteAi', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/sermonNotes/${noteId}`), {
+          aiSummary: safe,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeSermonNote = useCallback(
     async (noteId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/sermonNotes/${noteId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        await deleteAudioBlob(`sermon_audio_${noteId}`).catch(() => {});
-        setSermonNotes((prev) => prev.filter((n) => n.id !== noteId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setSermonNotes((prev) => prev.filter((n) => n.id !== noteId));
+      await deleteAudioBlob(`sermon_audio_${noteId}`).catch(() => {});
+      await safeCloudOp('removeSermonNote', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/sermonNotes/${noteId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // --- DEEP MEDITATION SESSIONS ---
+  // --- MEDITATIONS ---
   const saveMeditation = useCallback(
-    async (
-      data: Omit<MeditationSession, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
-      existingId?: string
-    ) => {
-      if (!user) throw new Error('Non connecté');
+    async (data: Omit<MeditationSession, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
       const id = existingId || generateDocId('med');
-      const path = `users/${user.uid}/meditations/${id}`;
+      const nowIso = new Date().toISOString();
       const safeTitle = (data.title || '').trim().slice(0, 160) || 'Temps de méditation';
       const safeDurMin = Math.max(1, Math.min(180, Math.round(Number(data.durationMin) || 10)));
       const safePause = Math.max(0, Math.min(120, Math.round(Number(data.pauseBetweenSec) || 0)));
       const safeVoiceDur = Math.max(0, Math.min(14400, Math.round(Number(data.voiceDurationSec) || 0)));
       const safeVoiceSize = Math.max(0, Math.min(209715200, Math.round(Number(data.voiceSizeBytes) || 0)));
-      const payload = cleanPayload({
+      const entry: MeditationSession = {
+        ...data,
         title: safeTitle,
-        scriptureRef: (data.scriptureRef || '').slice(0, 200),
-        scriptureText: (data.scriptureText || '').slice(0, 4000),
-        intention: (data.intention || '').slice(0, 1000),
         durationMin: safeDurMin,
-        bgTrack: data.bgTrack,
-        customAudioName: (data.customAudioName || '').slice(0, 160),
-        loopMode: (data.loopMode || '1').slice(0, 20),
         pauseBetweenSec: safePause,
-        hasVoice: Boolean(data.hasVoice),
         voiceDurationSec: safeVoiceDur,
         voiceSizeBytes: safeVoiceSize,
-        voiceMimeType: (data.voiceMimeType || '').slice(0, 80),
-        aiGuide: (data.aiGuide || '').slice(0, 5000),
-        updatedAt: serverTimestamp(),
-      });
-      try {
-        if (existingId) {
-          await updateDoc(doc(db, path), payload);
-          setMeditations((prev) =>
-            sortByDateDesc(
-              prev.map((m) =>
-                m.id === id
-                  ? {
-                      ...m,
-                      ...data,
-                      title: safeTitle,
-                      durationMin: safeDurMin,
-                      pauseBetweenSec: safePause,
-                      voiceDurationSec: safeVoiceDur,
-                      voiceSizeBytes: safeVoiceSize,
-                      id,
-                      ownerId: user.uid,
-                      updatedAt: new Date().toISOString(),
-                    }
-                  : m
-              )
-            )
-          );
-        } else {
-          await setDoc(doc(db, path), {
-            ...payload,
-            ownerId: user.uid,
-            createdAt: serverTimestamp(),
-          });
-          setMeditations((prev) =>
-            sortByDateDesc([
-              {
-                ...data,
-                title: safeTitle,
-                durationMin: safeDurMin,
-                pauseBetweenSec: safePause,
-                voiceDurationSec: safeVoiceDur,
-                voiceSizeBytes: safeVoiceSize,
-                id,
-                ownerId: user.uid,
-                updatedAt: new Date().toISOString(),
-              },
-              ...prev,
-            ])
-          );
-        }
-        return id;
-      } catch (err) {
-        handleFirestoreError(err, existingId ? OperationType.UPDATE : OperationType.CREATE, path);
+        id,
+        ownerId,
+        updatedAt: nowIso,
+      };
+      if (existingId) {
+        setMeditations((prev) => sortByDateDesc(prev.map((m) => (m.id === id ? { ...m, ...entry } : m))));
+      } else {
+        setMeditations((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
       }
+      await safeCloudOp('meditation', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/meditations/${id}`;
+        const payload = cleanPayload({
+          title: safeTitle,
+          scriptureRef: (data.scriptureRef || '').slice(0, 200),
+          scriptureText: (data.scriptureText || '').slice(0, 4000),
+          intention: (data.intention || '').slice(0, 1000),
+          durationMin: safeDurMin,
+          bgTrack: data.bgTrack,
+          customAudioName: (data.customAudioName || '').slice(0, 160),
+          loopMode: (data.loopMode || '1').slice(0, 20),
+          pauseBetweenSec: safePause,
+          hasVoice: Boolean(data.hasVoice),
+          voiceDurationSec: safeVoiceDur,
+          voiceSizeBytes: safeVoiceSize,
+          voiceMimeType: (data.voiceMimeType || '').slice(0, 80),
+          aiGuide: (data.aiGuide || '').slice(0, 5000),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
     },
-    [user]
+    [ownerId, safeCloudOp, user]
   );
 
   const updateMeditationAiGuide = useCallback(
     async (meditationId: string, aiGuide: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/meditations/${meditationId}`;
       const safe = aiGuide.slice(0, 5000);
-      try {
-        await updateDoc(doc(db, path), { aiGuide: safe, updatedAt: serverTimestamp() });
-        setMeditations((prev) =>
-          prev.map((m) => (m.id === meditationId ? { ...m, aiGuide: safe } : m))
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      setMeditations((prev) => prev.map((m) => (m.id === meditationId ? { ...m, aiGuide: safe } : m)));
+      await safeCloudOp('meditationAi', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/meditations/${meditationId}`), {
+          aiGuide: safe,
+          updatedAt: serverTimestamp(),
+        });
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
   const removeMeditation = useCallback(
     async (meditationId: string) => {
-      if (!user) return;
-      const path = `users/${user.uid}/meditations/${meditationId}`;
-      try {
-        await deleteDoc(doc(db, path));
-        await deleteAudioBlob(`meditation_voice_${meditationId}`).catch(() => {});
-        await deleteAudioBlob(`meditation_bg_${meditationId}`).catch(() => {});
-        setMeditations((prev) => prev.filter((m) => m.id !== meditationId));
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      setMeditations((prev) => prev.filter((m) => m.id !== meditationId));
+      await deleteAudioBlob(`meditation_voice_${meditationId}`).catch(() => {});
+      await deleteAudioBlob(`meditation_bg_${meditationId}`).catch(() => {});
+      await safeCloudOp('removeMeditation', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/meditations/${meditationId}`));
+      });
     },
-    [user]
+    [safeCloudOp, user]
   );
 
-  // Explicit opt-in AI context builder (respects privacy switches)
+  // --- AFFIRMATIONS / DECLARATIONS / VISUALISATIONS ---
+  const saveAffirmation = useCallback(
+    async (data: Omit<Affirmation, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
+      const id = existingId || generateDocId('aff');
+      const nowIso = new Date().toISOString();
+      const today = todayIso();
+      const safeTitle = (data.title || '').trim().slice(0, 160) || 'Déclaration';
+      const safeStatement = (data.statement || '').trim().slice(0, 2000);
+      const safeVisualization = (data.visualization || '').trim().slice(0, 2000);
+      const safeKind = data.kind || 'declaration';
+      const safeCategory = (data.category || 'Foi & identité').trim().slice(0, 80);
+      const safeTarget = Math.max(1, Math.min(200, Math.round(Number(data.dailyTarget) || 3)));
+      const entry: Affirmation = {
+        ...data,
+        id,
+        ownerId,
+        title: safeTitle,
+        statement: safeStatement,
+        visualization: safeVisualization || undefined,
+        kind: safeKind,
+        category: safeCategory,
+        dailyTarget: safeTarget,
+        todayDate: data.todayDate || today,
+        todayCount: Math.max(0, Math.min(1000, Math.round(Number(data.todayCount) || 0))),
+        totalCount: Math.max(0, Math.min(1000000, Math.round(Number(data.totalCount) || 0))),
+        streakDays: Math.max(0, Math.min(10000, Math.round(Number(data.streakDays) || 0))),
+        updatedAt: nowIso,
+      };
+      if (existingId) {
+        setAffirmations((prev) => sortByDateDesc(prev.map((a) => (a.id === id ? { ...a, ...entry } : a))));
+      } else {
+        setAffirmations((prev) => [{ ...entry, createdAt: nowIso }, ...prev]);
+      }
+      await safeCloudOp('affirmation', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/affirmations/${id}`;
+        const payload = cleanPayload({
+          title: safeTitle,
+          statement: safeStatement,
+          visualization: safeVisualization,
+          kind: safeKind,
+          category: safeCategory,
+          scriptureRef: (data.scriptureRef || '').slice(0, 200),
+          scriptureText: (data.scriptureText || '').slice(0, 4000),
+          dailyTarget: safeTarget,
+          todayCount: entry.todayCount,
+          todayDate: entry.todayDate,
+          totalCount: entry.totalCount,
+          streakDays: entry.streakDays,
+          lastPracticedDate: (data.lastPracticedDate || '').slice(0, 10),
+          isFavorite: Boolean(data.isFavorite),
+          linkedGoalId: (data.linkedGoalId || '').slice(0, 128),
+          linkedPrayerId: (data.linkedPrayerId || '').slice(0, 128),
+          linkedMeditationId: (data.linkedMeditationId || '').slice(0, 128),
+          linkedSermonId: (data.linkedSermonId || '').slice(0, 128),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
+    },
+    [ownerId, safeCloudOp, user]
+  );
+
+  const incrementAffirmation = useCallback(
+    async (affirmationId: string) => {
+      const today = todayIso();
+      const yday = yesterdayIso();
+      let updated: Affirmation | null = null;
+      setAffirmations((prev) =>
+        prev.map((a) => {
+          if (a.id !== affirmationId) return a;
+          const baseCount = a.todayDate === today ? a.todayCount : 0;
+          const nextToday = Math.min(1000, baseCount + 1);
+          const nextTotal = Math.min(1000000, (a.totalCount || 0) + 1);
+          let nextStreak = a.streakDays || 0;
+          if (a.lastPracticedDate !== today) {
+            nextStreak = a.lastPracticedDate === yday ? nextStreak + 1 : 1;
+          }
+          updated = {
+            ...a,
+            todayDate: today,
+            todayCount: nextToday,
+            totalCount: nextTotal,
+            streakDays: nextStreak,
+            lastPracticedDate: today,
+            updatedAt: new Date().toISOString(),
+          };
+          return updated;
+        })
+      );
+      await safeCloudOp('affirmationInc', async () => {
+        if (!user || !updated) return;
+        const u = updated as Affirmation;
+        await updateDoc(doc(db, `users/${user.uid}/affirmations/${affirmationId}`), {
+          todayDate: u.todayDate,
+          todayCount: u.todayCount,
+          totalCount: u.totalCount,
+          streakDays: u.streakDays,
+          lastPracticedDate: u.lastPracticedDate,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    },
+    [safeCloudOp, user]
+  );
+
+  const resetAffirmationToday = useCallback(
+    async (affirmationId: string) => {
+      const today = todayIso();
+      setAffirmations((prev) =>
+        prev.map((a) =>
+          a.id === affirmationId ? { ...a, todayDate: today, todayCount: 0, updatedAt: new Date().toISOString() } : a
+        )
+      );
+      await safeCloudOp('affirmationReset', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/affirmations/${affirmationId}`), {
+          todayDate: today,
+          todayCount: 0,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    },
+    [safeCloudOp, user]
+  );
+
+  const toggleAffirmationFavorite = useCallback(
+    async (affirmation: Affirmation) => {
+      const next = !affirmation.isFavorite;
+      setAffirmations((prev) =>
+        prev.map((a) => (a.id === affirmation.id ? { ...a, isFavorite: next } : a))
+      );
+      await safeCloudOp('affirmationFav', async () => {
+        if (!user) return;
+        await updateDoc(doc(db, `users/${user.uid}/affirmations/${affirmation.id}`), {
+          isFavorite: next,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    },
+    [safeCloudOp, user]
+  );
+
+  const removeAffirmation = useCallback(
+    async (affirmationId: string) => {
+      setAffirmations((prev) => prev.filter((a) => a.id !== affirmationId));
+      await deleteAudioBlob(`affirmation_voice_${affirmationId}`).catch(() => {});
+      await safeCloudOp('removeAffirmation', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/affirmations/${affirmationId}`));
+      });
+    },
+    [safeCloudOp, user]
+  );
+
+  // Explicit opt-in AI context builder
   const buildAuthorizedAiContext = useCallback(() => {
     const blocks: string[] = [];
     const sharedSources: string[] = [];
@@ -1757,7 +2163,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         `Objectifs spirituels actifs :\n` +
           goals
             .slice(0, 10)
-            .map((g) => `- ${g.title} (${GOAL_CATEGORIES[g.category]}) : ${g.currentValue}/${g.targetValue} ${g.unit || ''}`)
+            .map((g) => `- ${g.title} (${GOAL_CATEGORIES[g.category as GoalCategory] || g.category}) : ${g.currentValue}/${g.targetValue} ${g.unit || ''}`)
             .join('\n')
       );
     }
@@ -1830,7 +2236,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       loadingData,
       profile,
       theme,
+      appTheme,
+      setAppTheme,
       toggleTheme,
+      syncMode,
+      setSyncMode,
+      cfWorkerUrl,
+      setCfWorkerUrlState: setCfWorkerUrlPersisted,
+      cfLicenseUrl,
+      setCfLicenseUrlState: setCfLicenseUrlPersisted,
+      cfCloudUrl,
+      setCfCloudUrlState: setCfCloudUrlPersisted,
+      cfProductId,
+      setCfProductIdState: setCfProductIdPersisted,
+      cfLicense,
+      cfSyncBusy,
+      cfQuota,
+      cfConflict,
+      lastSyncedAt,
+      startCfTrial,
+      activateCfLicense,
+      verifyCfStatus,
+      refreshCfQuota,
+      clearCfLicense,
+      pushToCloudflare,
+      pullFromCloudflare,
+      resolveCfConflictUseRemote,
+      resolveCfConflictForceLocal,
+      dismissCfConflict,
       updateProfileSettings,
       signIn,
       signOut,
@@ -1849,6 +2282,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sermons,
       sermonNotes,
       meditations,
+      affirmations,
       saveGoal,
       updateGoalProgress,
       removeGoal,
@@ -1894,79 +2328,38 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       saveMeditation,
       updateMeditationAiGuide,
       removeMeditation,
+      saveAffirmation,
+      incrementAffirmation,
+      resetAffirmationToday,
+      toggleAffirmationFavorite,
+      removeAffirmation,
       buildAuthorizedAiContext,
     }),
     [
-      authReady,
-      user,
-      loadingData,
-      profile,
-      theme,
-      toggleTheme,
-      updateProfileSettings,
-      signIn,
-      signOut,
-      refreshAll,
-      toast,
-      showToast,
-      goals,
-      gratitude,
-      dialogues,
-      prayers,
-      testimonies,
-      books,
-      conversations,
-      bibles,
-      bibleNotes,
-      sermons,
-      sermonNotes,
-      meditations,
-      saveGoal,
-      updateGoalProgress,
-      removeGoal,
-      saveGratitude,
-      removeGratitude,
-      saveDialogue,
-      updateDialogueAiReflection,
-      removeDialogue,
-      savePrayer,
-      markPrayerAnswered,
-      removePrayer,
-      saveTestimony,
-      removeTestimony,
-      createBookMeta,
-      updateBookProgress,
-      updateBookDetails,
-      toggleBookFavorite,
-      removeBook,
-      loadBookAnnotations,
-      addBookAnnotation,
-      removeBookAnnotation,
-      loadBookAnalyses,
-      addBookAnalysis,
-      removeBookAnalysis,
-      createConversation,
-      renameConversation,
-      removeConversation,
-      loadMessages,
-      addMessage,
-      createBibleMeta,
-      updateBiblePosition,
-      toggleBibleFavorite,
-      removeBible,
-      addBibleNote,
-      removeBibleNote,
-      saveSermon,
-      updateSermonStatus,
-      updateSermonAiSuggestions,
-      removeSermon,
-      saveSermonNote,
-      updateSermonNoteAiSummary,
-      removeSermonNote,
-      saveMeditation,
-      updateMeditationAiGuide,
-      removeMeditation,
-      buildAuthorizedAiContext,
+      authReady, user, loadingData, profile, theme, appTheme, setAppTheme, toggleTheme,
+      syncMode, setSyncMode, cfWorkerUrl, setCfWorkerUrlPersisted,
+      cfLicenseUrl, setCfLicenseUrlPersisted, cfCloudUrl, setCfCloudUrlPersisted,
+      cfProductId, setCfProductIdPersisted,
+      cfLicense, cfSyncBusy, cfQuota, cfConflict,
+      lastSyncedAt, startCfTrial, activateCfLicense, verifyCfStatus, refreshCfQuota,
+      clearCfLicense, pushToCloudflare, pullFromCloudflare,
+      resolveCfConflictUseRemote, resolveCfConflictForceLocal, dismissCfConflict,
+      updateProfileSettings, signIn, signOut, refreshAll, toast, showToast,
+      goals, gratitude, dialogues, prayers, testimonies, books, conversations, bibles,
+      bibleNotes, sermons, sermonNotes, meditations, affirmations,
+      saveGoal, updateGoalProgress, removeGoal, saveGratitude, removeGratitude,
+      saveDialogue, updateDialogueAiReflection, removeDialogue, savePrayer,
+      markPrayerAnswered, removePrayer, saveTestimony, removeTestimony,
+      createBookMeta, updateBookProgress, updateBookDetails, toggleBookFavorite, removeBook,
+      loadBookAnnotations, addBookAnnotation, removeBookAnnotation,
+      loadBookAnalyses, addBookAnalysis, removeBookAnalysis,
+      createConversation, renameConversation, removeConversation, loadMessages, addMessage,
+      createBibleMeta, updateBiblePosition, toggleBibleFavorite, removeBible,
+      addBibleNote, removeBibleNote, saveSermon, updateSermonStatus, updateSermonAiSuggestions,
+      removeSermon, saveSermonNote, updateSermonNoteAiSummary, removeSermonNote,
+      saveMeditation, updateMeditationAiGuide, removeMeditation,
+      saveAffirmation, incrementAffirmation, resetAffirmationToday, toggleAffirmationFavorite,
+      removeAffirmation, buildAuthorizedAiContext,
     ]
   );
 

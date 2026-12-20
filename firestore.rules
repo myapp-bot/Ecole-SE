@@ -49,7 +49,7 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'theme', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'theme',
+          'uid', 'displayName', 'theme', 'appTheme',
           'readerTheme', 'readerFont', 'readerFontSize',
           'reminderPrayerEnabled', 'reminderPrayerTime',
           'reminderReadingEnabled', 'reminderReadingTime',
@@ -62,6 +62,7 @@ service cloud.firestore {
         && data.uid == userId
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
         && data.theme in ['light', 'dark']
+        && (!('appTheme' in data) || data.appTheme in ['alabaster', 'ivory', 'sage', 'night', 'obsidian'])
         && (!('readerTheme' in data) || data.readerTheme in ['alabaster', 'sepia', 'night'])
         && (!('readerFont' in data) || data.readerFont in ['lora', 'cormorant', 'manrope'])
         && optNum(data, 'readerFontSize', 12, 32)
@@ -91,7 +92,7 @@ service cloud.firestore {
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
-        && data.category in ['bible', 'prayer', 'theme', 'books', 'character', 'teaching']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
         && optStr(data, 'description', 1000)
         && (data.targetValue is int || data.targetValue is float) && data.targetValue >= 1 && data.targetValue <= 10000
         && (data.currentValue is int || data.currentValue is float) && data.currentValue >= 0 && data.currentValue <= 10000
@@ -408,6 +409,39 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAffirmation(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'statement', 'kind', 'category', 'dailyTarget', 'todayCount', 'todayDate', 'totalCount', 'streakDays', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'statement', 'visualization', 'kind', 'category',
+          'scriptureRef', 'scriptureText', 'dailyTarget', 'todayCount',
+          'todayDate', 'totalCount', 'streakDays', 'lastPracticedDate',
+          'isFavorite', 'linkedGoalId', 'linkedPrayerId',
+          'linkedMeditationId', 'linkedSermonId', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.statement is string && data.statement.size() >= 1 && data.statement.size() <= 2000
+        && optStr(data, 'visualization', 2000)
+        && data.kind in ['affirmation', 'declaration', 'visualization']
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && optStr(data, 'scriptureRef', 200)
+        && optStr(data, 'scriptureText', 4000)
+        && (data.dailyTarget is int || data.dailyTarget is float) && data.dailyTarget >= 1 && data.dailyTarget <= 1000
+        && (data.todayCount is int || data.todayCount is float) && data.todayCount >= 0 && data.todayCount <= 10000
+        && data.todayDate is string && data.todayDate.size() == 10 && data.todayDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (data.totalCount is int || data.totalCount is float) && data.totalCount >= 0 && data.totalCount <= 1000000
+        && (data.streakDays is int || data.streakDays is float) && data.streakDays >= 0 && data.streakDays <= 36500
+        && optStr(data, 'lastPracticedDate', 10)
+        && optBool(data, 'isFavorite')
+        && optStr(data, 'linkedGoalId', 128)
+        && optStr(data, 'linkedPrayerId', 128)
+        && optStr(data, 'linkedMeditationId', 128)
+        && optStr(data, 'linkedSermonId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // User profile & private settings (strictly owner-only, no listing)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -424,7 +458,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'theme', 'readerTheme', 'readerFont', 'readerFontSize',
+          'displayName', 'theme', 'appTheme', 'readerTheme', 'readerFont', 'readerFontSize',
           'reminderPrayerEnabled', 'reminderPrayerTime',
           'reminderReadingEnabled', 'reminderReadingTime',
           'reminderGratitudeEnabled', 'reminderGratitudeTime',
@@ -771,6 +805,36 @@ service cloud.firestore {
             ]))
           );
         allow delete: if isValidId(userId) && isValidId(meditationId) && isOwner(userId);
+      }
+
+      // Affirmations, Declarations & Visualizations
+      match /affirmations/{affirmationId} {
+        allow get: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(affirmationId)
+          && isOwner(userId)
+          && isValidAffirmation(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidAffirmation(incoming(), userId)
+          && isValidId(userId) && isValidId(affirmationId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'todayCount', 'todayDate', 'totalCount', 'streakDays', 'lastPracticedDate', 'updatedAt'
+            ])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'statement', 'visualization', 'kind', 'category', 'scriptureRef', 'scriptureText',
+              'dailyTarget', 'todayCount', 'todayDate', 'totalCount', 'streakDays',
+              'lastPracticedDate', 'isFavorite', 'linkedGoalId', 'linkedPrayerId',
+              'linkedMeditationId', 'linkedSermonId', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
       }
     }
   }

@@ -1,4 +1,5 @@
 import type {
+  Affirmation,
   BibleVerseAnnotation,
   BibleVersionMeta,
   BookMetadata,
@@ -12,6 +13,7 @@ import type {
   TwoWayDialogue,
 } from './types';
 import { formatFrenchDate, GOAL_CATEGORIES, PRAYER_STATUS_LABELS, SERMON_STATUS_LABELS } from './constants';
+import type { GoalCategory } from './types';
 
 function downloadBlob(content: string, filename: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -38,6 +40,7 @@ export interface FullExportPayload {
   sermons?: Sermon[];
   sermonNotes?: SermonNote[];
   meditations?: MeditationSession[];
+  affirmations?: Affirmation[];
 }
 
 export function exportAllAsJson(data: FullExportPayload) {
@@ -63,7 +66,7 @@ export function exportAllAsMarkdown(data: FullExportPayload) {
   ];
 
   for (const g of data.goals) {
-    lines.push(`- **${g.title}** (${GOAL_CATEGORIES[g.category]}) — ${g.currentValue}/${g.targetValue} ${g.unit || ''}`);
+    lines.push(`- **${g.title}** (${GOAL_CATEGORIES[g.category as GoalCategory] || g.category}) — ${g.currentValue}/${g.targetValue} ${g.unit || ''}`);
     if (g.description) lines.push(`  ${g.description}`);
   }
 
@@ -144,6 +147,14 @@ export function exportAllAsMarkdown(data: FullExportPayload) {
     lines.push('', `## Sessions de méditation (${data.meditations.length})`);
     for (const m of data.meditations) {
       lines.push(`- **${m.title}** (${m.durationMin} min)${m.scriptureRef ? ` · ${m.scriptureRef}` : ''}`);
+    }
+  }
+
+  if (data.affirmations && data.affirmations.length > 0) {
+    lines.push('', `## Affirmations & Déclarations (${data.affirmations.length})`);
+    for (const a of data.affirmations) {
+      lines.push(`- **${a.title}** (${a.category} · Total: ${a.totalCount})${a.scriptureRef ? ` [${a.scriptureRef}]` : ''}`);
+      lines.push(`  « ${a.statement} »`);
     }
   }
 

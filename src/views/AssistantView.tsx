@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2, Plus, Send, Shield, Trash2 } from 'lucide-react';
+import { BookOpen, Loader2, Plus, Send, Shield, Trash2 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { apiUrl } from '../lib/api';
+import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { MarkdownText } from '../components/MarkdownText';
 import type { AiMessage, UserProfile } from '../lib/types';
 
@@ -40,6 +42,7 @@ export function AssistantView() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showPrivacy, setShowPrivacy] = useState(false);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -101,7 +104,7 @@ export function AssistantView() {
         .map((m) => ({ role: m.role, content: m.content }));
       setMessages((prev) => [...prev, userMsg]);
 
-      const res = await fetch('/api/ai/chat', {
+      const res = await fetch(apiUrl('/api/ai/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -274,14 +277,14 @@ export function AssistantView() {
                 className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-[85%] rounded-xl px-4 py-3 ${
+                  className={`max-w-[88%] min-w-0 break-words rounded-xl px-4 py-3 ${
                     m.role === 'user'
                       ? 'bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] text-sm'
                       : 'bg-[#F5F2EC] dark:bg-[#21252C] border border-[#E4DFD6] dark:border-[#2A2F38]'
                   }`}
                 >
                   {m.role === 'user' ? (
-                    <p className="leading-relaxed whitespace-pre-line">{m.content}</p>
+                    <p className="leading-relaxed whitespace-pre-line break-words">{m.content}</p>
                   ) : (
                     <MarkdownText text={m.content} />
                   )}
@@ -319,26 +322,45 @@ export function AssistantView() {
         {/* Input bar */}
         <form
           onSubmit={handleSubmit}
-          className="p-3.5 border-t border-[#E4DFD6] dark:border-[#2A2F38] flex items-center gap-3"
+          className="p-3 border-t border-[#E4DFD6] dark:border-[#2A2F38] flex items-center gap-2 sm:p-3.5 sm:gap-3"
         >
+          <button
+            type="button"
+            onClick={() => setVersePickerOpen(true)}
+            title="Insérer un verset biblique"
+            aria-label="Insérer un verset biblique"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] bg-[#FBF9F5] dark:bg-[#111316] text-[#57534E] dark:text-[#A6A29A] hover:text-[var(--app-accent)] cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+          </button>
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             maxLength={4000}
             placeholder="Posez une question d’étude, demandez un plan de lecture…"
-            className="flex-1 px-4 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+            className="min-w-0 flex-1 px-3.5 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
           />
           <button
             type="submit"
             disabled={sending || !input.trim()}
             aria-label="Envoyer"
-            className="p-2.5 rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] disabled:opacity-45 cursor-pointer shrink-0"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] disabled:opacity-45 cursor-pointer"
           >
             <Send className="w-4 h-4" />
           </button>
         </form>
       </section>
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Insérer un verset dans la conversation"
+        onSelect={(h) =>
+          setInput((prev) =>
+            prev ? `${prev} « ${h.text} » (${h.reference})` : `Explique-moi et aide-moi à méditer : « ${h.text} » (${h.reference})`
+          )
+        }
+      />
     </div>
   );
 }

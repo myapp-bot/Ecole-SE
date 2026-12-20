@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BookMarked, BookOpen, Compass, Feather, Headphones, Heart, MessageCircle, Mic, Search, Sparkles, X } from 'lucide-react';
+import { BookMarked, BookOpen, Compass, Feather, Flame, Headphones, Heart, MessageCircle, Mic, Search, Sparkles, X } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { AppSection, JournalTab } from '../lib/types';
 
@@ -15,11 +15,11 @@ interface SearchHit {
   title: string;
   subtitle: string;
   action: () => void;
-  icon: 'goal' | 'gratitude' | 'dialogue' | 'prayer' | 'testimony' | 'book' | 'bible' | 'sermon' | 'sermonNote' | 'meditation';
+  icon: 'goal' | 'gratitude' | 'dialogue' | 'prayer' | 'testimony' | 'book' | 'bible' | 'sermon' | 'sermonNote' | 'meditation' | 'affirmation';
 }
 
 export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchModalProps) {
-  const { goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations } = useWorkspace();
+  const { goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations, affirmations } = useWorkspace();
   const [query, setQuery] = useState('');
 
   const hits = useMemo<SearchHit[]>(() => {
@@ -173,8 +173,28 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       }
     }
 
+    for (const a of affirmations) {
+      if (
+        !q ||
+        a.title.toLowerCase().includes(q) ||
+        a.statement.toLowerCase().includes(q) ||
+        (a.visualization || '').toLowerCase().includes(q) ||
+        a.category.toLowerCase().includes(q) ||
+        (a.scriptureRef || '').toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: `aff-${a.id}`,
+          kind: 'Déclaration',
+          title: a.title,
+          subtitle: `${a.category}${a.scriptureRef ? ` · ${a.scriptureRef}` : ''}`,
+          icon: 'affirmation',
+          action: () => onNavigate('affirmations'),
+        });
+      }
+    }
+
     return out.slice(0, 24);
-  }, [query, goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations, onNavigate]);
+  }, [query, goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations, affirmations, onNavigate]);
 
   if (!open) return null;
 
@@ -201,6 +221,8 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         return <Headphones className={cls} />;
       case 'meditation':
         return <Sparkles className={cls} />;
+      case 'affirmation':
+        return <Flame className={cls} />;
     }
   };
 

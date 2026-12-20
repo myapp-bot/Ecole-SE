@@ -10,8 +10,10 @@ import {
   Copy,
   Feather,
   FileJson,
+  Flame,
   Highlighter,
   Info,
+  ListTree,
   Loader2,
   Mic,
   Search,
@@ -48,6 +50,7 @@ interface BibleViewProps {
   onSendToPreaching: (handoff: VerseHandoff) => void;
   onSendToMeditation: (handoff: VerseHandoff) => void;
   onSendToDialogue: (handoff: VerseHandoff) => void;
+  onSendToAffirmations?: (handoff: VerseHandoff) => void;
 }
 
 const HIGHLIGHT_STYLES: Record<HighlightColor, { bg: string; dot: string; label: string }> = {
@@ -72,6 +75,7 @@ export function BibleView({
   onSendToPreaching,
   onSendToMeditation,
   onSendToDialogue,
+  onSendToAffirmations,
 }: BibleViewProps) {
   const {
     bibles,
@@ -116,6 +120,13 @@ export function BibleView({
 
   // Notes filter
   const [notesFilter, setNotesFilter] = useState<'all' | 'bookmark' | 'highlight' | 'note'>('all');
+
+  // 3-step Navigation Table (Livre -> Chapitre -> Verset)
+  const [navOpen, setNavOpen] = useState(false);
+  const [navStep, setNavStep] = useState<'book' | 'chapter' | 'verse'>('book');
+  const [navTestament, setNavTestament] = useState<'OT' | 'NT'>('OT');
+  const [navBookNum, setNavBookNum] = useState<number>(10);
+  const [navChapter, setNavChapter] = useState<number>(1);
 
   // Pick initial Bible automatically
   useEffect(() => {
@@ -294,6 +305,31 @@ export function BibleView({
     if (selectedBibleId) {
       updateBiblePosition(selectedBibleId, nextBook, nextCh).catch(() => {});
     }
+  };
+
+  const jumpToVerse = (targetBook: number, targetCh: number, targetVerse: number) => {
+    setBookNumber(targetBook);
+    setChapter(targetCh);
+    setSelStart(targetVerse);
+    setSelEnd(targetVerse);
+    setTab('read');
+    if (selectedBibleId) {
+      updateBiblePosition(selectedBibleId, targetBook, targetCh).catch(() => {});
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(`verse-${targetVerse}`);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+  };
+
+  const openNavTable = () => {
+    if (activeBook) {
+      setNavTestament(activeBook.testament);
+      setNavBookNum(activeBook.bookNumber);
+      setNavChapter(chapter);
+    }
+    setNavStep('book');
+    setNavOpen(true);
   };
 
   const handlePrevChapter = () => {
@@ -563,7 +599,7 @@ export function BibleView({
               <p className="font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
                 1. Export MyBible / SQLiteStudio (comme votre MG&apos;65)
               </p>
-              <pre className="mt-1.5 overflow-x-auto rounded-lg bg-[#F6F3EC] p-2.5 font-mono text-[11px] dark:bg-[#111316]">
+              <pre className="mt-1.5 max-w-full overflow-x-auto rounded-lg bg-[#F6F3EC] p-2.5 font-mono text-[11px] dark:bg-[#111316]">
 {`{
   "type": "database",
   "name": "MG'65",
@@ -730,17 +766,17 @@ export function BibleView({
               })}
             </div>
 
-            <form onSubmit={handleRefJump} className="flex items-center gap-2">
+            <form onSubmit={handleRefJump} className="flex w-full items-center gap-2 lg:w-auto">
               <input
                 type="text"
                 value={refQuery}
                 onChange={(e) => setRefQuery(e.target.value)}
                 placeholder="Aller à… ex: Jean 3:16, Ps 23"
-                className="w-56 rounded-lg border border-[#DDD6CA] bg-white px-3 py-1.5 text-xs text-[#1C1917] placeholder:text-[#9A9287] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+                className="min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-white px-3 py-1.5 text-xs text-[#1C1917] placeholder:text-[#9A9287] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#191C21] dark:text-[#F2EFEA] lg:w-56 lg:flex-none"
               />
               <button
                 type="submit"
-                className="rounded-lg border border-[#DDD6CA] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] hover:bg-[#F5F1E9] dark:border-[#303640] dark:bg-[#191C21] dark:text-[#F2EFEA] dark:hover:bg-[#252A33]"
+                className="shrink-0 rounded-lg border border-[#DDD6CA] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1917] hover:bg-[#F5F1E9] dark:border-[#303640] dark:bg-[#191C21] dark:text-[#F2EFEA] dark:hover:bg-[#252A33]"
               >
                 Ouvrir
               </button>
@@ -761,13 +797,22 @@ export function BibleView({
               {/* TAB: READ */}
               {tab === 'read' && (
                 <div className="space-y-4">
-                  {/* Book / Chapter controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E4DFD6] bg-white p-3 dark:border-[#2A2F38] dark:bg-[#191C21]">
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Book / Chapter / Verse controls */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E4DFD6] bg-white p-3 dark:border-[#2A2F38] dark:bg-[#191C21]">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openNavTable}
+                        className="app-accent-btn inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium"
+                      >
+                        <ListTree className="h-3.5 w-3.5" />
+                        <span>Table</span>
+                      </button>
+
                       <select
                         value={activeBook?.bookNumber || bookNumber}
                         onChange={(e) => goToChapter(Number(e.target.value), 1)}
-                        className="rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-2 text-sm font-medium text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                        className="max-w-full min-w-0 rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-2 text-xs font-medium text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316] dark:text-[#F2EFEA] sm:text-sm"
                       >
                         <optgroup label="Ancien Testament">
                           {otBooks.map((bk) => (
@@ -790,24 +835,41 @@ export function BibleView({
                         onChange={(e) =>
                           goToChapter(activeBook?.bookNumber || bookNumber, Number(e.target.value))
                         }
-                        className="rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-2 text-sm font-medium text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                        className="rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-2 text-xs font-medium tabular-nums text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316] dark:text-[#F2EFEA] sm:text-sm"
                       >
                         {Array.from(
                           { length: activeBook?.chapterCount || 1 },
                           (_, i) => i + 1
                         ).map((c) => (
                           <option key={c} value={c}>
-                            Chapitre {c}
+                            Ch. {c}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={selStart ?? ''}
+                        onChange={(e) => {
+                          const vNum = Number(e.target.value);
+                          if (vNum && activeBook) jumpToVerse(activeBook.bookNumber, chapter, vNum);
+                        }}
+                        aria-label="Aller au verset"
+                        className="rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-2 text-xs font-medium tabular-nums text-[#1C1917] focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316] dark:text-[#F2EFEA] sm:text-sm"
+                      >
+                        <option value="">Verset…</option>
+                        {chapterVerses.map((v) => (
+                          <option key={v.verse} value={v.verse}>
+                            v. {v.verse}
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
                         onClick={handlePrevChapter}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DDD6CA] px-3 py-1.5 text-xs font-medium hover:bg-[#F5F1E9] dark:border-[#303640] dark:hover:bg-[#252A33]"
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#DDD6CA] px-3 py-1.5 text-xs font-medium hover:bg-[#F5F1E9] dark:border-[#303640] dark:hover:bg-[#252A33]"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                         Préc.
@@ -815,7 +877,7 @@ export function BibleView({
                       <button
                         type="button"
                         onClick={handleNextChapter}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DDD6CA] px-3 py-1.5 text-xs font-medium hover:bg-[#F5F1E9] dark:border-[#303640] dark:hover:bg-[#252A33]"
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#DDD6CA] px-3 py-1.5 text-xs font-medium hover:bg-[#F5F1E9] dark:border-[#303640] dark:hover:bg-[#252A33]"
                       >
                         Suiv.
                         <ChevronRight className="h-3.5 w-3.5" />
@@ -824,14 +886,14 @@ export function BibleView({
                   </div>
 
                   {/* Reading surface */}
-                  <div className="mx-auto max-w-3xl rounded-2xl border border-[#E4DFD6] bg-white px-6 py-8 shadow-xs dark:border-[#2A2F38] dark:bg-[#191C21] sm:px-10 sm:py-10">
-                    <div className="mb-6 flex items-baseline justify-between border-b border-[#EFEAE0] pb-4 dark:border-[#262B33]">
-                      <div>
-                        <p className="text-[11px] uppercase tracking-[0.18em] text-[#8B6D3B] dark:text-[#C4A56E]">
+                  <div className="mx-auto max-w-3xl overflow-hidden rounded-2xl border border-[#E4DFD6] bg-white px-4 py-6 shadow-xs dark:border-[#2A2F38] dark:bg-[#191C21] sm:px-10 sm:py-10">
+                    <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 border-b border-[#EFEAE0] pb-4 dark:border-[#262B33]">
+                      <div className="min-w-0">
+                        <p className="break-words text-[11px] uppercase tracking-[0.18em] text-[#8B6D3B] dark:text-[#C4A56E]">
                           {activeMeta?.name}
                           {activeMeta?.description ? ` · ${activeMeta.description}` : ''}
                         </p>
-                        <h3 className="mt-1 font-serif text-3xl font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
+                        <h3 className="mt-1 break-words font-serif text-2xl font-semibold text-[#1C1917] dark:text-[#F2EFEA] sm:text-3xl">
                           {activeBook?.longName} {chapter}
                         </h3>
                       </div>
@@ -1207,7 +1269,7 @@ export function BibleView({
 
       {/* Floating Verse Action Bar */}
       {selectedVersesText && activeBible && tab === 'read' && (
-        <div className="fixed bottom-20 left-1/2 z-40 flex max-w-[95vw] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#D7CFC2] bg-white/95 px-3 py-2.5 shadow-xl backdrop-blur dark:border-[#343B46] dark:bg-[#1C2027]/95 lg:bottom-6">
+        <div className="fixed inset-x-3 bottom-20 z-40 flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[#D7CFC2] bg-white/95 px-3 py-2.5 shadow-xl backdrop-blur dark:border-[#343B46] dark:bg-[#1C2027]/95 sm:inset-x-auto sm:left-1/2 sm:max-w-[95vw] sm:-translate-x-1/2 lg:bottom-6">
           <span className="mr-1 px-2 text-xs font-semibold text-[#1E3A5F] dark:text-[#7EA6D8]">
             {selectedVersesText.refLabel}
           </span>
@@ -1293,6 +1355,23 @@ export function BibleView({
           >
             <Feather className="h-3.5 w-3.5" />
           </button>
+          {onSendToAffirmations && (
+            <button
+              type="button"
+              onClick={() =>
+                onSendToAffirmations({
+                  reference: selectedVersesText.refLabel,
+                  text: selectedVersesText.text,
+                  versionName: activeBible.name,
+                })
+              }
+              className="inline-flex items-center gap-1 rounded-lg bg-[var(--app-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)] hover:opacity-90"
+              title="Créer une déclaration"
+            >
+              <Flame className="h-3.5 w-3.5" />
+              Déclarer
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1358,6 +1437,205 @@ export function BibleView({
                 Enregistrer
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3-Step Bible Navigation Modal (Livre -> Chapitre -> Verset) */}
+      {navOpen && activeBible && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Table de navigation biblique"
+          onClick={() => setNavOpen(false)}
+        >
+          <div
+            className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] shadow-2xl sm:rounded-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-4 py-3.5 sm:px-6">
+              <div className="flex items-center gap-2">
+                <ListTree className="h-4 w-4 text-[var(--app-accent)]" />
+                <h2 className="font-serif text-xl font-medium">Table de navigation</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNavOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Step breadcrumbs */}
+            {(() => {
+              const targetBook =
+                activeBible.books.find((b) => b.bookNumber === navBookNum) || activeBook;
+              const targetVerses = targetBook
+                ? activeBible.verses.filter(
+                    (v) => v.bookNumber === targetBook.bookNumber && v.chapter === navChapter
+                  )
+                : [];
+              return (
+                <>
+                  <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--app-border)] px-4 py-2.5 text-xs sm:px-6">
+                    <button
+                      type="button"
+                      onClick={() => setNavStep('book')}
+                      className={`rounded-md px-2.5 py-1.5 font-medium ${
+                        navStep === 'book'
+                          ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                          : 'text-[var(--app-ink-muted)]'
+                      }`}
+                    >
+                      1. {targetBook ? targetBook.longName : 'Livre'}
+                    </button>
+                    <span className="text-[var(--app-ink-muted)]">/</span>
+                    <button
+                      type="button"
+                      onClick={() => setNavStep('chapter')}
+                      className={`rounded-md px-2.5 py-1.5 font-medium tabular-nums ${
+                        navStep === 'chapter'
+                          ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                          : 'text-[var(--app-ink-muted)]'
+                      }`}
+                    >
+                      2. Chapitre {navChapter}
+                    </button>
+                    <span className="text-[var(--app-ink-muted)]">/</span>
+                    <button
+                      type="button"
+                      onClick={() => setNavStep('verse')}
+                      className={`rounded-md px-2.5 py-1.5 font-medium ${
+                        navStep === 'verse'
+                          ? 'bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                          : 'text-[var(--app-ink-muted)]'
+                      }`}
+                    >
+                      3. Verset
+                    </button>
+                  </div>
+
+                  <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6">
+                    {navStep === 'book' && (
+                      <div className="space-y-3">
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setNavTestament('OT')}
+                            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium ${
+                              navTestament === 'OT'
+                                ? 'app-accent-btn'
+                                : 'border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                            }`}
+                          >
+                            Ancien Testament ({otBooks.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNavTestament('NT')}
+                            className={`min-h-[38px] rounded-lg px-3.5 text-xs font-medium ${
+                              navTestament === 'NT'
+                                ? 'app-accent-btn'
+                                : 'border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                            }`}
+                          >
+                            Nouveau Testament ({ntBooks.length})
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                          {(navTestament === 'OT' ? otBooks : ntBooks).map((bk) => (
+                            <button
+                              key={bk.bookNumber}
+                              type="button"
+                              onClick={() => {
+                                setNavBookNum(bk.bookNumber);
+                                setNavChapter(1);
+                                setNavStep('chapter');
+                              }}
+                              className={`min-h-[42px] truncate rounded-lg border px-3 py-2 text-left text-xs font-medium transition ${
+                                bk.bookNumber === navBookNum
+                                  ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                                  : 'border-[var(--app-border)] bg-[var(--app-bg)] hover:border-[var(--app-border-strong)]'
+                              }`}
+                            >
+                              {bk.longName}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {navStep === 'chapter' && targetBook && (
+                      <div className="space-y-3">
+                        <p className="text-xs text-[var(--app-ink-muted)]">
+                          Chapitres de <strong className="text-[var(--app-ink)]">{targetBook.longName}</strong> :
+                        </p>
+                        <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8">
+                          {Array.from({ length: targetBook.chapterCount }, (_, i) => i + 1).map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => {
+                                setNavChapter(c);
+                                setNavStep('verse');
+                              }}
+                              className={`flex min-h-[42px] items-center justify-center rounded-lg border text-sm font-medium tabular-nums transition ${
+                                c === navChapter
+                                  ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                                  : 'border-[var(--app-border)] bg-[var(--app-bg)] hover:border-[var(--app-border-strong)]'
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {navStep === 'verse' && targetBook && (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-xs text-[var(--app-ink-muted)]">
+                            Versets de{' '}
+                            <strong className="text-[var(--app-ink)]">
+                              {targetBook.longName} {navChapter}
+                            </strong>{' '}
+                            ({targetVerses.length}) :
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              goToChapter(targetBook.bookNumber, navChapter);
+                              setNavOpen(false);
+                            }}
+                            className="text-xs font-medium text-[var(--app-accent)] hover:underline"
+                          >
+                            Ouvrir tout le chapitre
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-10">
+                          {targetVerses.map((v) => (
+                            <button
+                              key={v.verse}
+                              type="button"
+                              onClick={() => {
+                                jumpToVerse(targetBook.bookNumber, navChapter, v.verse);
+                                setNavOpen(false);
+                              }}
+                              className="flex min-h-[40px] items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-xs font-medium tabular-nums transition hover:border-[var(--app-accent)] hover:bg-[var(--app-accent-soft)] hover:text-[var(--app-accent)]"
+                            >
+                              {v.verse}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

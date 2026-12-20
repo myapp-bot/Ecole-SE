@@ -1,8 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Copy, Download, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { BookOpen, Copy, Download, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { formatFrenchDate, TESTIMONY_CATEGORIES, todayIso } from '../../lib/constants';
 import { exportTestimonyMarkdown } from '../../lib/exportData';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
+import { CategorySelect } from '../../components/CategorySelect';
+import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
+import { MarkdownText } from '../../components/MarkdownText';
+import { useSectionCategories } from '../../lib/customCategories';
 import type { PrayerRequest, Testimony } from '../../lib/types';
 
 interface TestimoniesTabProps {
@@ -13,11 +18,19 @@ interface TestimoniesTabProps {
 export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: TestimoniesTabProps) {
   const { testimonies, saveTestimony, markPrayerAnswered, removeTestimony, showToast } =
     useWorkspace();
+  const {
+    categories: testimonyCategories,
+    customCategories: customTestimonyCategories,
+    addCategory: addTestimonyCategory,
+    removeCategory: removeTestimonyCategory,
+  } = useSectionCategories('testimonies', TESTIMONY_CATEGORIES);
 
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Testimony | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState(TESTIMONY_CATEGORIES[0]);
@@ -26,6 +39,8 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
   const [content, setContent] = useState('');
   const [attachmentName, setAttachmentName] = useState('');
   const [prayerId, setPrayerId] = useState('');
+  const [contentPreview, setContentPreview] = useState(false);
+  const contentRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (linkedPrayer) {
@@ -118,14 +133,29 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
         <p className="text-sm text-[#57534E] dark:text-[#A6A29A]">
           Conservez la mémoire vivante des prières exaucées, progrès spirituels et bénédictions reçues.
         </p>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] text-sm font-medium hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Ajouter un témoignage</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filtrer par catégorie"
+            className="min-h-[38px] rounded-lg border border-[#E4DFD6] bg-white px-3 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+          >
+            <option value="all">Toutes les catégories</option>
+            {testimonyCategories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={openNew}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] text-sm font-medium hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Ajouter un témoignage</span>
+          </button>
+        </div>
       </div>
 
       {showForm && (
@@ -165,17 +195,15 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
               <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
                 Catégorie
               </label>
-              <select
+              <CategorySelect
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
-              >
-                {TESTIMONY_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={setCategory}
+                categories={testimonyCategories}
+                customCategories={customTestimonyCategories}
+                onAddCategory={addTestimonyCategory}
+                onRemoveCustomCategory={removeTestimonyCategory}
+                selectClassName="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2 text-sm dark:border-[#2A2F38] dark:bg-[#111316]"
+              />
             </div>
 
             <div>
@@ -191,9 +219,19 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
-                Référence biblique associée
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Référence biblique associée
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setVersePickerOpen(true)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[var(--app-accent)] hover:underline"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Verset
+                </button>
+              </div>
               <input
                 type="text"
                 value={scriptureRef}
@@ -219,16 +257,35 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
                 Récit du témoignage *
               </label>
-              <textarea
-                rows={5}
+              <FormattedNoteToolbar
                 value={content}
-                onChange={(e) => setContent(e.target.value)}
-                maxLength={8000}
-                className="w-full px-3.5 py-2.5 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+                onChange={setContent}
+                textareaRef={contentRef}
+                previewMode={contentPreview}
+                onTogglePreview={() => setContentPreview((v) => !v)}
+                onInsertVerse={() => setVersePickerOpen(true)}
               />
+              {contentPreview ? (
+                <div className="min-h-[136px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5">
+                  {content.trim() ? (
+                    <MarkdownText text={content} />
+                  ) : (
+                    <p className="text-xs italic text-[var(--app-ink-muted)]">Rien à prévisualiser.</p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={contentRef}
+                  rows={5}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  maxLength={8000}
+                  className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 py-2.5 text-sm text-[var(--app-ink)]"
+                />
+              )}
             </div>
           </div>
 
@@ -253,15 +310,17 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
         </form>
       )}
 
-      {testimonies.length === 0 ? (
+      {testimonies.filter((t) => categoryFilter === 'all' || t.category === categoryFilter).length === 0 ? (
         <div className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-10 text-center">
           <p className="text-sm text-[#57534E] dark:text-[#A6A29A]">
-            Aucun témoignage enregistré pour le moment.
+            Aucun témoignage enregistré dans cette vue.
           </p>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 gap-4">
-          {testimonies.map((t) => (
+          {testimonies
+            .filter((t) => categoryFilter === 'all' || t.category === categoryFilter)
+            .map((t) => (
             <article
               key={t.id}
               className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 flex flex-col justify-between gap-4"
@@ -274,9 +333,9 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
                 <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
                   {t.title}
                 </h3>
-                <p className="text-sm text-[#3F3A35] dark:text-[#D5D0C7] leading-relaxed whitespace-pre-line">
-                  {t.content}
-                </p>
+                <div className="min-w-0">
+                  <MarkdownText text={t.content} />
+                </div>
                 {t.attachmentName && (
                   <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
                     Pièce jointe notée : {t.attachmentName}
@@ -329,6 +388,17 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
           ))}
         </div>
       )}
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Associer un verset au témoignage"
+        onSelect={(h) => {
+          setScriptureRef(h.reference.slice(0, 160));
+          setContent((prev) =>
+            prev ? `${prev}\n\n« ${h.text} » (${h.reference})` : `« ${h.text} » (${h.reference})\n\n`
+          );
+        }}
+      />
     </div>
   );
 }

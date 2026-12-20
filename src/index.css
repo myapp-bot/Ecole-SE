@@ -7,7 +7,78 @@
   --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+:root,
+[data-theme="alabaster"] {
+  --app-bg: #FBF9F5;
+  --app-surface: #FFFFFF;
+  --app-surface-muted: #F3EFE7;
+  --app-border: #E4DFD6;
+  --app-text: #1C1917;
+  --app-muted: #57534E;
+  --app-accent: #1E3A5F;
+  --app-accent-fg: #FFFFFF;
+  --app-gold: #8B6D3B;
+}
+
+[data-theme="ivory"] {
+  --app-bg: #F7F2E8;
+  --app-surface: #FFFDFA;
+  --app-surface-muted: #EFE7D8;
+  --app-border: #E2D5BE;
+  --app-text: #221C14;
+  --app-muted: #665A48;
+  --app-accent: #6E4E22;
+  --app-accent-fg: #FFFDFA;
+  --app-gold: #A9833D;
+}
+
+[data-theme="sage"] {
+  --app-bg: #F3F6F3;
+  --app-surface: #FCFEFC;
+  --app-surface-muted: #E6ECE6;
+  --app-border: #D5DFD6;
+  --app-text: #19221C;
+  --app-muted: #4E5E53;
+  --app-accent: #2D4F3E;
+  --app-accent-fg: #F7FAF7;
+  --app-gold: #8A7544;
+}
+
+[data-theme="night"],
+.dark {
+  --app-bg: #111316;
+  --app-surface: #191C21;
+  --app-surface-muted: #21252C;
+  --app-border: #2A2F38;
+  --app-text: #F2EFEA;
+  --app-muted: #A6A29A;
+  --app-accent: #7EA6D8;
+  --app-accent-fg: #111316;
+  --app-gold: #C4A56E;
+}
+
+[data-theme="obsidian"] {
+  --app-bg: #0B0B0E;
+  --app-surface: #141418;
+  --app-surface-muted: #1D1C1A;
+  --app-border: #2C2923;
+  --app-text: #F5F1E8;
+  --app-muted: #A89F8F;
+  --app-accent: #D8B878;
+  --app-accent-fg: #0B0B0E;
+  --app-gold: #D8B878;
+}
+
 @layer base {
+  html,
+  body,
+  #root {
+    overflow-x: clip;
+    max-width: 100%;
+    background-color: var(--app-bg);
+    color: var(--app-text);
+  }
+
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
@@ -23,18 +94,48 @@
   }
 
   :focus-visible {
-    outline: 2px solid #1E3A5F;
+    outline: 2px solid var(--app-accent);
     outline-offset: 2px;
   }
 
-  .dark :focus-visible {
-    outline-color: #7EA6D8;
+  /* Gentle scrollbar hiding on horizontal mobile tab strips */
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
   }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
+
+.app-canvas {
+  background-color: var(--app-bg);
+  color: var(--app-text);
+}
+
+.app-surface {
+  background-color: var(--app-surface);
+  border-color: var(--app-border);
+}
+
+.app-accent-btn {
+  background-color: var(--app-accent);
+  color: var(--app-accent-fg);
+}
+
+.app-accent-text {
+  color: var(--app-accent);
+}
+
+.app-gold-text {
+  color: var(--app-gold);
 }
 
 .reading-prose {
   font-family: var(--font-reading);
   line-height: 1.85;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .reading-prose p {
@@ -113,6 +214,22 @@
   background-color: rgba(196, 165, 110, 0.4);
   border-radius: 2px;
   padding: 0 2px;
+}
+
+/* Gentle subtle breathing animation for Visualization mode */
+@keyframes breathePulse {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.72;
+  }
+}
+
+.breathe-halo {
+  animation: breathePulse 8s ease-in-out infinite;
 }
 
 /* Gentle motion under 200ms respecting reduced motion */

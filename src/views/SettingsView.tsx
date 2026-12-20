@@ -1,17 +1,88 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Download, LogOut, Moon, Sun } from 'lucide-react';
+import {
+  Activity,
+  AlignJustify,
+  AlignLeft,
+  Bell,
+  Check,
+  Cloud,
+  Download,
+  HardDrive,
+  HelpCircle,
+  KeyRound,
+  Loader2,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  Upload,
+} from 'lucide-react';
+import { APP_THEMES, formatBytes, formatFrenchDate, SYNC_MODE_LABELS } from '../lib/constants';
+import {
+  checkCloudflareEndpoints,
+  DEFAULT_CF_CLOUD_URL,
+  DEFAULT_CF_LICENSE_URL,
+  DEFAULT_CF_PRODUCT_ID,
+  downloadCloudflareR2File,
+  fetchCloudflareR2Files,
+  isLicenseCurrentlyValidOffline,
+  MAX_R2_FILE_BYTES,
+  sanitizeR2FileId,
+  uploadCloudflareR2File,
+  type CloudflareR2FileItem,
+  type CloudflareR2Usage,
+  type EndpointCheckResult,
+} from '../lib/cloudflare';
+import {
+  CONTENT_WIDTH_OPTIONS,
+  FONT_FAMILY_OPTIONS,
+  LINE_HEIGHT_OPTIONS,
+  useTypographyPrefs,
+  type TypoContentWidth,
+  type TypoFontFamily,
+  type TypoLineHeight,
+} from '../lib/formattingPrefs';
 import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
+import { MarkdownText } from '../components/MarkdownText';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useWorkspace } from '../context/WorkspaceContext';
-import type { ReaderFont, ReaderTheme, UserProfile } from '../lib/types';
+import type { ReaderFont, ReaderTheme, SyncMode, UserProfile } from '../lib/types';
 
-export function SettingsView() {
+interface SettingsViewProps {
+  onOpenGuide?: () => void;
+}
+
+export function SettingsView({ onOpenGuide }: SettingsViewProps) {
   const {
     profile,
     user,
-    theme,
-    toggleTheme,
+    appTheme,
+    setAppTheme,
+    syncMode,
+    setSyncMode,
+    cfLicenseUrl,
+    setCfLicenseUrlState,
+    cfCloudUrl,
+    setCfCloudUrlState,
+    cfProductId,
+    setCfProductIdState,
+    cfLicense,
+    cfSyncBusy,
+    cfQuota,
+    cfConflict,
+    lastSyncedAt,
+    startCfTrial,
+    activateCfLicense,
+    verifyCfStatus,
+    refreshCfQuota,
+    clearCfLicense,
+    pushToCloudflare,
+    pullFromCloudflare,
+    resolveCfConflictUseRemote,
+    resolveCfConflictForceLocal,
+    dismissCfConflict,
+    refreshAll,
     updateProfileSettings,
+    signIn,
     signOut,
     goals,
     gratitude,
@@ -24,6 +95,7 @@ export function SettingsView() {
     sermons,
     sermonNotes,
     meditations,
+    affirmations,
     showToast,
   } = useWorkspace();
 
@@ -34,9 +106,44 @@ export function SettingsView() {
     typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'
   );
 
+  // Cloudflare AppForge V3 config & license form
+  const [licenseUrlDraft, setLicenseUrlDraft] = useState(cfLicenseUrl || DEFAULT_CF_LICENSE_URL);
+  const [cloudUrlDraft, setCloudUrlDraft] = useState(cfCloudUrl || DEFAULT_CF_CLOUD_URL);
+  const [productIdDraft, setProductIdDraft] = useState(cfProductId || DEFAULT_CF_PRODUCT_ID);
+  const [licenseKeyDraft, setLicenseKeyDraft] = useState('');
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+  const [checkingWorkers, setCheckingWorkers] = useState(false);
+  const [probeResult, setProbeResult] = useState<{
+    license: EndpointCheckResult;
+    cloud: EndpointCheckResult;
+  } | null>(null);
+
+  // Manual Cloudflare R2 backup state (strictly opt-in, <= 10 Mo/file)
+  const r2FileInputRef = useRef<HTMLInputElement>(null);
+  const [r2Files, setR2Files] = useState<CloudflareR2FileItem[]>([]);
+  const [r2Usage, setR2Usage] = useState<CloudflareR2Usage | null>(null);
+  const [r2Busy, setR2Busy] = useState(false);
+  const [r2Error, setR2Error] = useState<string | null>(null);
+  const [r2LoadedOnce, setR2LoadedOnce] = useState(false);
+
+  // Global typography customization for notes, analyses & previews
+  const [typoPrefs, updateTypoPrefs] = useTypographyPrefs();
+
   useEffect(() => {
     if (profile?.displayName) setDisplayName(profile.displayName);
   }, [profile?.displayName]);
+
+  useEffect(() => {
+    if (cfLicenseUrl) setLicenseUrlDraft(cfLicenseUrl);
+  }, [cfLicenseUrl]);
+
+  useEffect(() => {
+    if (cfCloudUrl) setCloudUrlDraft(cfCloudUrl);
+  }, [cfCloudUrl]);
+
+  useEffect(() => {
+    if (cfProductId) setProductIdDraft(cfProductId);
+  }, [cfProductId]);
 
   useEffect(() => {
     if (typeof profile?.readerFontSize === 'number') setFontSizeDraft(profile.readerFontSize);
@@ -76,6 +183,169 @@ export function SettingsView() {
     }
   };
 
+  const handleSaveWorkerUrls = () => {
+    setCfLicenseUrlState(licenseUrlDraft);
+    setCfCloudUrlState(cloudUrlDraft);
+    setCfProductIdState(productIdDraft);
+    showToast('Paramètres AppForge V3 enregistrés.');
+  };
+
+  const handleTestWorkers = async () => {
+    setCheckingWorkers(true);
+    setLicenseError(null);
+    setCfLicenseUrlState(licenseUrlDraft);
+    setCfCloudUrlState(cloudUrlDraft);
+    setCfProductIdState(productIdDraft);
+    try {
+      const res = await checkCloudflareEndpoints(licenseUrlDraft, cloudUrlDraft);
+      setProbeResult(res);
+    } finally {
+      setCheckingWorkers(false);
+    }
+  };
+
+  const handleStartTrial = async () => {
+    setLicenseError(null);
+    try {
+      await startCfTrial(licenseUrlDraft, productIdDraft);
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Essai indisponible.');
+    }
+  };
+
+  const handleActivateLicense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLicenseError(null);
+    if (!licenseUrlDraft.trim() || !licenseKeyDraft.trim()) {
+      setLicenseError('Renseignez l’URL de votre API Licence et votre code d’activation.');
+      return;
+    }
+    try {
+      await activateCfLicense(licenseUrlDraft, licenseKeyDraft, productIdDraft);
+      setLicenseKeyDraft('');
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Activation impossible.');
+    }
+  };
+
+  const handleVerifyStatus = async () => {
+    setLicenseError(null);
+    try {
+      await verifyCfStatus();
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Vérification impossible.');
+    }
+  };
+
+  const handleRefreshQuota = async () => {
+    setLicenseError(null);
+    try {
+      await refreshCfQuota();
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Lecture du quota impossible.');
+    }
+  };
+
+  const handleCfPush = async () => {
+    setLicenseError(null);
+    try {
+      await pushToCloudflare();
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Échec de l’envoi Cloudflare.');
+    }
+  };
+
+  const handleCfPull = async () => {
+    setLicenseError(null);
+    try {
+      await pullFromCloudflare();
+    } catch (err) {
+      setLicenseError(err instanceof Error ? err.message : 'Échec de la récupération Cloudflare.');
+    }
+  };
+
+  const handleLoadR2Files = async () => {
+    if (!cfLicense?.active) return;
+    setR2Error(null);
+    setR2Busy(true);
+    try {
+      const res = await fetchCloudflareR2Files(licenseUrlDraft, cfLicense);
+      setR2Files(res.items);
+      if (res.r2) setR2Usage(res.r2);
+      setR2LoadedOnce(true);
+      showToast(
+        res.items.length === 0
+          ? 'Aucun fichier enregistré dans R2 pour le moment.'
+          : `${res.items.length} fichier(s) listé(s) sur R2.`
+      );
+    } catch (err) {
+      setR2Error(err instanceof Error ? err.message : 'Impossible de lire les fichiers R2.');
+    } finally {
+      setR2Busy(false);
+    }
+  };
+
+  const handleUploadR2File = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !cfLicense?.active) return;
+    setR2Error(null);
+    if (file.size > MAX_R2_FILE_BYTES) {
+      setR2Error(
+        `Fichier trop volumineux (${(file.size / (1024 * 1024)).toFixed(1)} Mo). Limite R2 : 10 Mo maximum.`
+      );
+      return;
+    }
+    const cleanId = sanitizeR2FileId(file.name);
+    const existing = r2Files.find((f) => f.fileId === cleanId);
+    setR2Busy(true);
+    try {
+      const uploaded = await uploadCloudflareR2File(
+        licenseUrlDraft,
+        cfLicense,
+        cleanId,
+        file,
+        existing?.revision ?? 0
+      );
+      if (uploaded.r2) setR2Usage(uploaded.r2);
+      const list = await fetchCloudflareR2Files(licenseUrlDraft, uploaded.license);
+      setR2Files(list.items);
+      if (list.r2) setR2Usage(list.r2);
+      setR2LoadedOnce(true);
+      showToast(`Fichier « ${uploaded.fileId} » sauvegardé sur R2 (${formatBytes(uploaded.sizeBytes)}).`);
+    } catch (err) {
+      setR2Error(err instanceof Error ? err.message : 'Échec de l’envoi sur R2.');
+    } finally {
+      setR2Busy(false);
+    }
+  };
+
+  const handleDownloadR2File = async (fileId: string) => {
+    if (!cfLicense?.active) return;
+    setR2Error(null);
+    setR2Busy(true);
+    try {
+      const res = await downloadCloudflareR2File(licenseUrlDraft, cfLicense, fileId);
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileId;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(`Fichier « ${fileId} » téléchargé.`);
+    } catch (err) {
+      setR2Error(err instanceof Error ? err.message : 'Échec du téléchargement R2.');
+    } finally {
+      setR2Busy(false);
+    }
+  };
+
+  const activeR2 = r2Usage || cfQuota?.r2 || null;
+
+  const licenseValidOffline = isLicenseCurrentlyValidOffline(cfLicense);
+
   const exportPayload = {
     displayName: profile?.displayName || user?.displayName || 'utilisateur',
     goals,
@@ -89,76 +359,730 @@ export function SettingsView() {
     sermons,
     sermonNotes,
     meditations,
+    affirmations,
   };
 
   return (
-    <div className="max-w-3xl space-y-6 pb-10">
-      <div>
-        <h1 className="font-serif text-3xl sm:text-4xl text-[#1C1917] dark:text-[#F2EFEA]">
-          Préférences & confidentialité
-        </h1>
-        <p className="text-sm text-[#57534E] dark:text-[#A6A29A] mt-1">
-          Personnalisez votre rythme spirituel, vos lectures, vos rappels et le partage de vos données.
-        </p>
+    <div className="mx-auto max-w-4xl space-y-6 pb-10">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-medium tracking-[0.14em] uppercase text-[var(--app-gold)]">
+            Personnalisation & autonomie
+          </p>
+          <h1 className="mt-1 font-serif text-3xl text-[var(--app-ink)] sm:text-4xl">
+            Préférences, thèmes & sync
+          </h1>
+          <p className="mt-1 text-sm text-[var(--app-ink-muted)]">
+            Choisissez votre ambiance visuelle, votre mode de synchronisation et vos rappels quotidiens.
+          </p>
+        </div>
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+            Guide licence & sync
+          </button>
+        )}
       </div>
 
-      {/* Account & Display Name */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
-        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">Profil</h2>
-        <div className="flex flex-col sm:flex-row gap-3">
+      {/* 5 Premium Themes Gallery */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <div>
+          <h2 className="font-serif text-2xl text-[var(--app-ink)]">Thèmes premium</h2>
+          <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+            Cinq harmonies typographiques conçues pour la lecture prolongée, de jour comme de nuit.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {APP_THEMES.map((t) => {
+            const active = appTheme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setAppTheme(t.id)}
+                className={`group flex min-w-0 cursor-pointer flex-col rounded-xl border p-3.5 text-left transition ${
+                  active
+                    ? 'border-[var(--app-accent)] ring-1 ring-[var(--app-accent)]'
+                    : 'border-[var(--app-border)] hover:border-[var(--app-border-strong)]'
+                }`}
+                style={{ backgroundColor: t.bg }}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="h-4 w-4 rounded-full border border-black/15"
+                      style={{ backgroundColor: t.surface }}
+                    />
+                    <span
+                      className="h-4 w-4 rounded-full"
+                      style={{ backgroundColor: t.accent }}
+                    />
+                    <span
+                      className="h-4 w-4 rounded-full"
+                      style={{ backgroundColor: t.gold }}
+                    />
+                  </div>
+                  {active && (
+                    <span
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                      style={{ backgroundColor: t.accent, color: t.isDark ? '#111316' : '#FFFFFF' }}
+                    >
+                      <Check className="h-3 w-3" />
+                    </span>
+                  )}
+                </div>
+                <p
+                  className="mt-3 font-serif text-lg font-medium leading-tight"
+                  style={{ color: t.isDark ? '#F2EFEA' : '#1C1917' }}
+                >
+                  {t.label}
+                </p>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: t.isDark ? '#A6A29A' : '#57534E' }}
+                >
+                  {t.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Parallel Sync Mode & Cloudflare Paid License */}
+      <section className="app-surface space-y-5 rounded-2xl p-5 sm:p-6">
+        <div>
+          <h2 className="font-serif text-2xl text-[var(--app-ink)]">
+            Synchronisation & licence (Hors ligne d’abord)
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+            L’application fonctionne intégralement hors ligne par défaut. Activez en parallèle Firebase ou votre propre backend Cloudflare Workers / D1 avec licence payante.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {(['local', 'firebase', 'cloudflare'] as SyncMode[]).map((mode) => {
+            const info = SYNC_MODE_LABELS[mode];
+            const active = syncMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setSyncMode(mode)}
+                className={`flex min-w-0 cursor-pointer flex-col rounded-xl border p-3.5 text-left transition ${
+                  active
+                    ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)]'
+                    : 'border-[var(--app-border)] bg-[var(--app-bg)] hover:border-[var(--app-border-strong)]'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  {mode === 'local' ? (
+                    <HardDrive className="h-4 w-4 shrink-0 text-[var(--app-accent)]" />
+                  ) : mode === 'firebase' ? (
+                    <Cloud className="h-4 w-4 shrink-0 text-[var(--app-accent)]" />
+                  ) : (
+                    <KeyRound className="h-4 w-4 shrink-0 text-[var(--app-gold)]" />
+                  )}
+                  <span className="truncate text-xs font-semibold text-[var(--app-ink)]">
+                    {mode === 'local' ? 'Local seul' : mode === 'firebase' ? 'Firebase' : 'Cloudflare'}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--app-ink-muted)]">
+                  {info.description}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Firebase panel */}
+        {syncMode === 'firebase' && (
+          <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+            {user ? (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--app-ink)]">Compte Google connecté</p>
+                  <p className="break-all text-xs text-[var(--app-ink-muted)]">{user.email}</p>
+                  {lastSyncedAt && (
+                    <p className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                      Dernière sync : {new Date(lastSyncedAt).toLocaleString('fr-FR')}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={refreshAll}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink)]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Synchroniser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={signOut}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-400/40 px-3 text-xs font-medium text-red-600 dark:text-red-400"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Déconnecter
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-[var(--app-ink-muted)]">
+                  Connectez votre compte Google pour sauvegarder et fusionner vos données locales sur Firebase.
+                </p>
+                <button
+                  type="button"
+                  onClick={signIn}
+                  className="app-accent-btn inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg px-4 text-xs font-medium"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Continuer avec Google
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Cloudflare AppForge V3 panel */}
+        {syncMode === 'cloudflare' && (
+          <div className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+            <div className="space-y-3 border-b border-[var(--app-border)] pb-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="min-w-0 sm:col-span-2">
+                  <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                    API Licence & Snapshot AppForge V3
+                  </label>
+                  <input
+                    type="url"
+                    value={licenseUrlDraft}
+                    onChange={(e) => setLicenseUrlDraft(e.target.value)}
+                    placeholder={DEFAULT_CF_LICENSE_URL}
+                    className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                    ID Produit (V3)
+                  </label>
+                  <input
+                    type="text"
+                    value={productIdDraft}
+                    onChange={(e) => setProductIdDraft(e.target.value.toUpperCase())}
+                    placeholder={DEFAULT_CF_PRODUCT_ID}
+                    className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 font-mono text-xs text-[var(--app-ink)]"
+                  />
+                </div>
+              </div>
+
+              <div className="min-w-0">
+                <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                  Worker Cloud secondaire (optionnel / hérité)
+                </label>
+                <input
+                  type="url"
+                  value={cloudUrlDraft}
+                  onChange={(e) => setCloudUrlDraft(e.target.value)}
+                  placeholder={DEFAULT_CF_CLOUD_URL}
+                  className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleSaveWorkerUrls}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink)]"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Enregistrer
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingWorkers}
+                  onClick={handleTestWorkers}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-accent)] disabled:opacity-50"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  {checkingWorkers ? 'Test en cours…' : 'Tester /health & /v1/config'}
+                </button>
+              </div>
+
+              {probeResult && (
+                <div className="grid grid-cols-1 gap-2 pt-1 text-[11px] sm:grid-cols-2">
+                  {([
+                    ['API Licence V3', probeResult.license],
+                    ['Worker Cloud secondaire', probeResult.cloud],
+                  ] as [string, EndpointCheckResult][]).map(([label, r]) => (
+                    <div
+                      key={label}
+                      className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5"
+                    >
+                      <p className="font-semibold text-[var(--app-ink)]">
+                        {label} ·{' '}
+                        <span
+                          className={
+                            r.reachable
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                          }
+                        >
+                          {r.reachable ? `En ligne (${r.status ?? 'OK'})` : 'Indisponible'}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 break-words text-[var(--app-ink-muted)]">{r.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {cfConflict && (
+              <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                <p className="font-semibold text-[var(--app-ink)]">
+                  Conflit de version détecté (HTTP 409)
+                </p>
+                <p className="text-[var(--app-ink-muted)]">
+                  Une version plus récente (révision {cfConflict.remoteRevision}) existe sur votre Cloud Cloudflare. Aucune donnée n’a été écrasée automatiquement.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={resolveCfConflictUseRemote}
+                    className="min-h-[36px] rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 font-medium text-[var(--app-ink)]"
+                  >
+                    Charger la version Cloud
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={resolveCfConflictForceLocal}
+                    className="app-accent-btn min-h-[36px] rounded-lg px-3 font-medium disabled:opacity-50"
+                  >
+                    Écraser avec ma version locale
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissCfConflict}
+                    className="min-h-[36px] px-2 text-[var(--app-ink-muted)] hover:underline"
+                  >
+                    Plus tard
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {cfLicense?.active ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--app-ink)]">
+                      {cfLicense.plan || 'Pro'} ·{' '}
+                      {licenseValidOffline ? 'Valide hors ligne' : 'Vérification recommandée'}
+                    </p>
+                    <p className="break-all text-xs text-[var(--app-ink-muted)]">
+                      Produit : {cfLicense.productId || cfProductId} · Code : {cfLicense.keyMask || '••••'}
+                      {typeof cfLicense.revision === 'number' ? ` · Rév. ${cfLicense.revision}` : ''}
+                    </p>
+                    {cfLicense.expiresAt && (
+                      <p className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                        Expiration : {formatFrenchDate(cfLicense.expiresAt.slice(0, 10))}
+                      </p>
+                    )}
+                    {lastSyncedAt && (
+                      <p className="mt-0.5 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                        Dernière sync : {new Date(lastSyncedAt).toLocaleString('fr-FR')}
+                      </p>
+                    )}
+                    {cfQuota && (
+                      <p className="mt-0.5 text-[11px] text-[var(--app-gold)] tabular-nums">
+                        Quota : {cfQuota.summary}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearCfLicense}
+                    className="cursor-pointer text-xs text-red-600 hover:underline dark:text-red-400"
+                  >
+                    Retirer
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={handleCfPush}
+                    className="app-accent-btn inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium disabled:opacity-50"
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    Envoyer Snapshot
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={handleCfPull}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 text-xs font-medium text-[var(--app-ink)] disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Récupérer Snapshot
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={handleVerifyStatus}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink)] disabled:opacity-50"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Vérifier statut
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={handleRefreshQuota}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink-muted)] disabled:opacity-50"
+                  >
+                    Quota Cloud
+                  </button>
+                </div>
+                <p className="text-[11px] text-[var(--app-ink-muted)]">
+                  Règle AppForge V3 : snapshot D1 limité à 450 Ko, renouvellement automatique du jeton Cloud (6h), aucun écrasement silencieux en cas de conflit.
+                </p>
+
+                {/* Manual R2 Backup Panel (opt-in, strictly <= 10 Mo/file) */}
+                <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[var(--app-ink)]">
+                        Sauvegarde manuelle R2 (fichiers ≤ 10 Mo)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                        Les audios, livres PDF/EPUB et images restent locaux par défaut — aucun envoi automatique vers R2.
+                      </p>
+                    </div>
+                    {activeR2 && (
+                      <span
+                        className={`shrink-0 text-[11px] font-medium ${
+                          activeR2.available
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {activeR2.available ? 'R2 actif' : 'R2 indisponible'}
+                      </span>
+                    )}
+                  </div>
+
+                  {activeR2 && (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--app-ink-muted)] tabular-nums">
+                        <span>
+                          {formatBytes(activeR2.usedBytes)} / {formatBytes(activeR2.maxBytes)} utilisés
+                          {activeR2.percentUsed ? ` (${activeR2.percentUsed}%)` : ''}
+                        </span>
+                        <span>
+                          {activeR2.fileCount} / {activeR2.maxFiles} fichiers · max{' '}
+                          {formatBytes(activeR2.maxFileBytes)}/fichier
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--app-border)]">
+                        <div
+                          className="h-full bg-[var(--app-gold)] transition-all"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              activeR2.maxBytes > 0
+                                ? Math.round((activeR2.usedBytes / activeR2.maxBytes) * 100)
+                                : 0
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <input
+                    ref={r2FileInputRef}
+                    type="file"
+                    onChange={handleUploadR2File}
+                    className="hidden"
+                  />
+
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={r2Busy}
+                      onClick={() => r2FileInputRef.current?.click()}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-gold)]/50 bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-ink)] disabled:opacity-50"
+                    >
+                      {r2Busy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+                      )}
+                      Envoyer un fichier (≤ 10 Mo)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={r2Busy}
+                      onClick={handleLoadR2Files}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)] disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Actualiser la liste R2
+                    </button>
+                  </div>
+
+                  {r2Error && (
+                    <p className="text-[11px] text-rose-600 dark:text-rose-400">{r2Error}</p>
+                  )}
+
+                  {r2LoadedOnce && r2Files.length === 0 && !r2Error && (
+                    <p className="text-[11px] text-[var(--app-ink-muted)]">
+                      Aucun fichier sauvegardé dans votre espace R2 pour le moment.
+                    </p>
+                  )}
+
+                  {r2Files.length > 0 && (
+                    <div className="divide-y divide-[var(--app-border)] rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)]">
+                      {r2Files.map((f) => (
+                        <div
+                          key={f.fileId}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-mono text-[11px] font-medium text-[var(--app-ink)]">
+                              {f.fileId}
+                            </p>
+                            <p className="text-[10px] text-[var(--app-ink-muted)] tabular-nums">
+                              {formatBytes(f.sizeBytes)} · rév. {f.revision}
+                              {f.updatedAt
+                                ? ` · ${new Date(f.updatedAt).toLocaleDateString('fr-FR')}`
+                                : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={r2Busy}
+                            onClick={() => handleDownloadR2File(f.fileId)}
+                            className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 text-[11px] font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)] disabled:opacity-50"
+                          >
+                            <Download className="h-3 w-3" />
+                            Télécharger
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleActivateLicense} className="space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                    Code de licence (sans e-mail requis — règle V3)
+                  </label>
+                  <input
+                    type="text"
+                    value={licenseKeyDraft}
+                    onChange={(e) => setLicenseKeyDraft(e.target.value)}
+                    placeholder="Saisissez votre code d’activation AppForge"
+                    className="min-h-[42px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    disabled={cfSyncBusy}
+                    className="app-accent-btn inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-medium disabled:opacity-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    {cfSyncBusy ? 'Activation…' : 'Activer le code'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={cfSyncBusy}
+                    onClick={handleStartTrial}
+                    className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-gold)]/50 bg-[var(--app-surface)] px-4 text-xs font-medium text-[var(--app-ink)] disabled:opacity-50"
+                  >
+                    Démarrer l’essai 7 jours
+                  </button>
+                </div>
+              </form>
+            )}
+            {licenseError && (
+              <p className="text-xs text-red-600 dark:text-red-400">{licenseError}</p>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Profile */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Profil</h2>
+        <div className="flex flex-col gap-3 sm:flex-row">
           <input
             type="text"
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
             maxLength={120}
-            className="flex-1 px-3.5 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+            className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 text-sm"
           />
           <button
             type="button"
             onClick={handleSaveName}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] cursor-pointer whitespace-nowrap"
+            className="app-accent-btn min-h-[42px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-5 text-xs font-medium"
           >
             Enregistrer
           </button>
         </div>
-        <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
-          Compte connecté : {user?.email}
-        </p>
       </section>
 
-      {/* Appearance & Reading Preferences */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
-        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-          Apparence & lecture
-        </h2>
-        <div className="flex items-center justify-between gap-4 py-2 border-b border-[#ECE7DF] dark:border-[#262B33]">
-          <div>
-            <p className="text-sm font-medium">Thème de l’interface</p>
-            <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
-              Mode actuel : {theme === 'dark' ? 'Sombre' : 'Clair'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] cursor-pointer"
-          >
-            {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-            <span>{theme === 'dark' ? 'Passer en clair' : 'Passer en sombre'}</span>
-          </button>
+      {/* Global Typography & Formatting Preferences */}
+      <section className="app-surface space-y-5 rounded-2xl p-5 sm:p-6">
+        <div>
+          <h2 className="font-serif text-2xl text-[var(--app-ink)]">
+            Typographie des notes, analyses & méditations
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+            Ces réglages s’appliquent instantanément aux notes de sermon, analyses de livres,
+            prédications, méditations et dialogues.
+          </p>
         </div>
 
-        <div className="grid sm:grid-cols-3 gap-4 pt-1">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
-              Papier du lecteur EPUB
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
+              Police
+            </label>
+            <select
+              value={typoPrefs.fontFamily}
+              onChange={(e) =>
+                updateTypoPrefs({ fontFamily: e.target.value as TypoFontFamily })
+              }
+              className="min-h-[42px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+            >
+              {FONT_FAMILY_OPTIONS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)] tabular-nums">
+              Taille ({typoPrefs.fontSize}px)
+            </label>
+            <input
+              type="range"
+              min={13}
+              max={24}
+              value={typoPrefs.fontSize}
+              onChange={(e) => updateTypoPrefs({ fontSize: Number(e.target.value) })}
+              className="mt-2.5 w-full accent-[var(--app-accent)]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
+              Interligne
+            </label>
+            <select
+              value={typoPrefs.lineHeight}
+              onChange={(e) =>
+                updateTypoPrefs({ lineHeight: e.target.value as TypoLineHeight })
+              }
+              className="min-h-[42px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+            >
+              {LINE_HEIGHT_OPTIONS.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
+              Largeur & alignement
+            </label>
+            <div className="flex gap-1.5">
+              <select
+                value={typoPrefs.contentWidth}
+                onChange={(e) =>
+                  updateTypoPrefs({ contentWidth: e.target.value as TypoContentWidth })
+                }
+                aria-label="Largeur de lecture"
+                className="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 text-xs text-[var(--app-ink)]"
+              >
+                {CONTENT_WIDTH_OPTIONS.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => updateTypoPrefs({ textAlign: 'left' })}
+                aria-label="Aligner à gauche"
+                className={`flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg border ${
+                  typoPrefs.textAlign === 'left'
+                    ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                    : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                }`}
+              >
+                <AlignLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTypoPrefs({ textAlign: 'justify' })}
+                aria-label="Justifier"
+                className={`flex h-[42px] w-[42px] shrink-0 cursor-pointer items-center justify-center rounded-lg border ${
+                  typoPrefs.textAlign === 'justify'
+                    ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                    : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                }`}
+              >
+                <AlignJustify className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Live preview */}
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
+          <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--app-gold)]">
+            Aperçu en direct
+          </p>
+          <MarkdownText
+            text={`## Méditation du matin\n\n> Ta parole est une lampe à mes pieds, et une lumière sur mon sentier. *(Psaume 119:105)*\n\nVoici une ==note mise en forme== avec **gras**, *italique* et structure claire :\n- Idée centrale à retenir\n- Application concrète pour la journée`}
+          />
+        </div>
+      </section>
+
+      {/* Reading Preferences */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Confort du lecteur de livres</h2>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
+              Papier du lecteur
             </label>
             <select
               value={profile?.readerTheme || 'alabaster'}
               onChange={(e) =>
                 safeUpdateProfile({ readerTheme: e.target.value as ReaderTheme })
               }
-              className="w-full px-3 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+              className="min-h-[42px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm"
             >
               <option value="alabaster">Albâtre</option>
               <option value="sepia">Sépia</option>
@@ -166,13 +1090,13 @@ export function SettingsView() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
               Police de lecture
             </label>
             <select
               value={profile?.readerFont || 'lora'}
               onChange={(e) => safeUpdateProfile({ readerFont: e.target.value as ReaderFont })}
-              className="w-full px-3 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+              className="min-h-[42px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm"
             >
               <option value="lora">Lora</option>
               <option value="cormorant">Cormorant Garamond</option>
@@ -180,7 +1104,7 @@ export function SettingsView() {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)] tabular-nums">
               Taille ({fontSizeDraft}px)
             </label>
             <input
@@ -196,25 +1120,23 @@ export function SettingsView() {
                   safeUpdateProfile({ readerFontSize: next });
                 }, 400);
               }}
-              className="w-full accent-[#1E3A5F] dark:accent-[#7EA6D8] mt-2"
+              className="mt-2 w-full accent-[var(--app-accent)]"
             />
           </div>
         </div>
       </section>
 
       {/* Reminders */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-            Rappels quotidiens
-          </h2>
+          <h2 className="font-serif text-2xl text-[var(--app-ink)]">Rappels quotidiens</h2>
           {notifStatus !== 'unsupported' && notifStatus !== 'granted' && (
             <button
               type="button"
               onClick={handleRequestNotifications}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] cursor-pointer"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] px-3 text-xs font-medium"
             >
-              <Bell className="w-3.5 h-3.5" />
+              <Bell className="h-3.5 w-3.5" />
               <span>Autoriser les notifications</span>
             </button>
           )}
@@ -228,18 +1150,18 @@ export function SettingsView() {
           ] as [keyof UserProfile, keyof UserProfile, string][]).map(([toggleKey, timeKey, label]) => (
             <div
               key={toggleKey}
-              className="flex items-center justify-between gap-4 py-2 border-b last:border-b-0 border-[#ECE7DF] dark:border-[#262B33]"
+              className="flex items-center justify-between gap-3 border-b border-[var(--app-border)] py-2 last:border-b-0"
             >
-              <label className="inline-flex items-center gap-3 text-sm cursor-pointer">
+              <label className="inline-flex min-w-0 cursor-pointer items-center gap-3 text-sm">
                 <input
                   type="checkbox"
                   checked={Boolean(profile?.[toggleKey])}
                   onChange={(e) =>
                     safeUpdateProfile({ [toggleKey]: e.target.checked } as Partial<UserProfile>)
                   }
-                  className="accent-[#1E3A5F] dark:accent-[#7EA6D8]"
+                  className="shrink-0 accent-[var(--app-accent)]"
                 />
-                <span>{label}</span>
+                <span className="truncate">{label}</span>
               </label>
               <input
                 type="time"
@@ -247,26 +1169,20 @@ export function SettingsView() {
                 onChange={(e) =>
                   safeUpdateProfile({ [timeKey]: e.target.value } as Partial<UserProfile>)
                 }
-                className="px-2.5 py-1.5 text-xs rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38] tabular-nums"
+                className="shrink-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-xs tabular-nums"
               />
             </div>
           ))}
         </div>
-        <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
-          Les rappels s’affichent sur votre tableau de bord et via notifications locales lorsque l’application est ouverte.
-        </p>
       </section>
 
       {/* AI Privacy Controls */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
-        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-          Confidentialité & accès de l’IA
-        </h2>
-        <p className="text-xs text-[#57534E] dark:text-[#A6A29A] leading-relaxed">
-          Par défaut, vos journaux sont strictement exclus de l’assistant IA. Activez uniquement
-          les sources que vous acceptez de partager lors de vos échanges.
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Confidentialité & accès de l’IA</h2>
+        <p className="text-xs leading-relaxed text-[var(--app-ink-muted)]">
+          Par défaut, vos journaux sont strictement exclus de l’assistant IA. Activez uniquement les sources que vous acceptez de partager.
         </p>
-        <div className="grid sm:grid-cols-2 gap-3 pt-1">
+        <div className="grid gap-3 pt-1 sm:grid-cols-2">
           {([
             ['aiAccessGoals', 'Objectifs spirituels'],
             ['aiAccessGratitude', 'Journal de gratitude'],
@@ -277,7 +1193,7 @@ export function SettingsView() {
           ] as [keyof UserProfile, string][]).map(([key, label]) => (
             <label
               key={key}
-              className="flex items-center gap-3 p-3 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-sm cursor-pointer"
+              className="flex cursor-pointer items-center gap-3 rounded-lg border border-[var(--app-border)] p-3 text-sm"
             >
               <input
                 type="checkbox"
@@ -285,7 +1201,7 @@ export function SettingsView() {
                 onChange={(e) =>
                   safeUpdateProfile({ [key]: e.target.checked } as Partial<UserProfile>)
                 }
-                className="accent-[#1E3A5F] dark:accent-[#7EA6D8]"
+                className="accent-[var(--app-accent)]"
               />
               <span>{label}</span>
             </label>
@@ -293,19 +1209,15 @@ export function SettingsView() {
         </div>
       </section>
 
-      {/* Mobile App & PWA Install */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
-        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-          Application mobile & hors ligne
-        </h2>
+      {/* PWA Install */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Application mobile & hors ligne</h2>
         <PWAInstallButton variant="card" />
       </section>
 
-      {/* Data Export & Sign Out */}
-      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
-        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-          Mes données & session
-        </h2>
+      {/* Export */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Sauvegarde & export</h2>
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
@@ -313,9 +1225,9 @@ export function SettingsView() {
               exportAllAsJson(exportPayload);
               showToast('Archive JSON téléchargée.');
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] cursor-pointer"
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] px-4 text-xs font-medium"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="h-3.5 w-3.5" />
             <span>Exporter en JSON</span>
           </button>
           <button
@@ -324,18 +1236,10 @@ export function SettingsView() {
               exportAllAsMarkdown(exportPayload);
               showToast('Archive Markdown téléchargée.');
             }}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] cursor-pointer"
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] px-4 text-xs font-medium"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="h-3.5 w-3.5" />
             <span>Exporter en Markdown</span>
-          </button>
-          <button
-            type="button"
-            onClick={signOut}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg border border-[#FECACA] dark:border-[#5C2626] text-[#B91C1C] dark:text-[#F87171] cursor-pointer ml-auto"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Se déconnecter</span>
           </button>
         </div>
       </section>

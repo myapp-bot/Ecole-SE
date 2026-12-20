@@ -3,8 +3,6 @@
   "appName": "École du Saint-Esprit",
   "webDir": "dist",
   "server": {
-    "url": "https://ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app",
-    "cleartext": false,
     "androidScheme": "https"
   },
   "android": {

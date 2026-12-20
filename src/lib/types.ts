@@ -2,15 +2,22 @@ export type AppSection =
   | 'dashboard'
   | 'goals'
   | 'bible'
+  | 'affirmations'
   | 'preaching'
   | 'sermonNotes'
   | 'meditation'
   | 'journals'
   | 'library'
   | 'assistant'
+  | 'guide'
   | 'settings';
 
 export type JournalTab = 'gratitude' | 'dialogue' | 'prayers' | 'testimonies';
+
+export type AppThemeId = 'alabaster' | 'ivory' | 'sage' | 'night' | 'obsidian';
+export type SyncMode = 'local' | 'firebase' | 'cloudflare';
+
+export type AffirmationKind = 'affirmation' | 'declaration' | 'visualization';
 
 export type GoalCategory =
   | 'bible'
@@ -42,10 +49,29 @@ export type BookAnalysisKind =
   | 'study_plan'
   | 'comparison';
 
+export interface CloudflareLicenseState {
+  active: boolean;
+  kind?: 'trial' | 'license';
+  plan?: string;
+  keyMask?: string;
+  email?: string;
+  productId?: string;
+  installationId?: string;
+  expiresAt?: string;
+  graceUntil?: string;
+  token?: string;
+  cloudToken?: string;
+  cloudExpiresAt?: string;
+  cloudEnabled?: boolean;
+  revision?: number;
+  lastVerifiedAt?: string;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
   theme: 'light' | 'dark';
+  appTheme?: AppThemeId;
   readerTheme?: ReaderTheme;
   readerFont?: ReaderFont;
   readerFontSize?: number;
@@ -65,11 +91,36 @@ export interface UserProfile {
   updatedAt?: unknown;
 }
 
+export interface Affirmation {
+  id: string;
+  ownerId: string;
+  title: string;
+  statement: string;
+  visualization?: string;
+  kind?: AffirmationKind;
+  category: string;
+  scriptureRef?: string;
+  scriptureText?: string;
+  dailyTarget: number;
+  todayCount: number;
+  todayDate: string;
+  totalCount: number;
+  streakDays: number;
+  lastPracticedDate?: string;
+  isFavorite?: boolean;
+  linkedGoalId?: string;
+  linkedPrayerId?: string;
+  linkedMeditationId?: string;
+  linkedSermonId?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface SpiritualGoal {
   id: string;
   ownerId: string;
   title: string;
-  category: GoalCategory;
+  category: GoalCategory | string;
   description?: string;
   targetValue: number;
   currentValue: number;

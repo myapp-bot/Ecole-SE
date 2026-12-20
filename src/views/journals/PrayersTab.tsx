@@ -6,6 +6,8 @@ import {
   PRAYER_PRIORITIES,
   PRAYER_STATUS_LABELS,
 } from '../../lib/constants';
+import { CategorySelect } from '../../components/CategorySelect';
+import { useSectionCategories } from '../../lib/customCategories';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import type { PrayerPriority, PrayerRequest, PrayerStatus } from '../../lib/types';
 
@@ -15,8 +17,15 @@ interface PrayersTabProps {
 
 export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
   const { prayers, savePrayer, markPrayerAnswered, removePrayer, showToast } = useWorkspace();
+  const {
+    categories: prayerCategories,
+    customCategories: customPrayerCategories,
+    addCategory: addPrayerCategory,
+    removeCategory: removePrayerCategory,
+  } = useSectionCategories('prayers', PRAYER_CATEGORIES);
 
   const [statusFilter, setStatusFilter] = useState<'all' | PrayerStatus>('all');
+  const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<PrayerRequest | null>(null);
   const [saving, setSaving] = useState(false);
@@ -84,9 +93,11 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
     }
   };
 
-  const filtered = prayers.filter((p) =>
-    statusFilter === 'all' ? true : p.status === statusFilter
-  );
+  const filtered = prayers.filter((p) => {
+    if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+    if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+    return true;
+  });
 
   return (
     <div className="space-y-6">
@@ -108,7 +119,22 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
           ))}
         </div>
 
-        <button
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            aria-label="Filtrer par catégorie"
+            className="min-h-[38px] rounded-lg border border-[#E4DFD6] bg-white px-3 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+          >
+            <option value="all">Toutes les catégories</option>
+            {prayerCategories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <button
           type="button"
           onClick={openNew}
           className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] text-sm font-medium hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
@@ -116,6 +142,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
           <Plus className="w-4 h-4" />
           <span>Ajouter une prière</span>
         </button>
+        </div>
       </div>
 
       {showForm && (
@@ -156,17 +183,15 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
               <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
                 Catégorie
               </label>
-              <select
+              <CategorySelect
                 value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
-              >
-                {PRAYER_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={setCategory}
+                categories={prayerCategories}
+                customCategories={customPrayerCategories}
+                onAddCategory={addPrayerCategory}
+                onRemoveCustomCategory={removePrayerCategory}
+                selectClassName="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2 text-sm dark:border-[#2A2F38] dark:bg-[#111316]"
+              />
             </div>
 
             <div className="grid grid-cols-2 gap-3">

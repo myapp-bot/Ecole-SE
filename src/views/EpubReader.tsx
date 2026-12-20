@@ -18,10 +18,27 @@ import {
   buildRepresentativeExcerpt,
   highlightTextInSanitizedHtml,
   loadEpubFile,
-  parseEpubBuffer,
   searchInBook,
 } from '../lib/epub';
+import {
+  EBOOK_FORMAT_META,
+  loadBookFormat,
+  parseEbookBuffer,
+  type SupportedEbookFormat,
+} from '../lib/ebook';
+import {
+  CONTENT_WIDTH_OPTIONS,
+  LINE_HEIGHT_OPTIONS,
+  useTypographyPrefs,
+  type TypoContentWidth,
+  type TypoLineHeight,
+} from '../lib/formattingPrefs';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { apiUrl } from '../lib/api';
+import {
+  FormattedNoteToolbar,
+  TypographyPopoverButton,
+} from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
 import type {
   BookAnalysis,
@@ -102,7 +119,12 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
   // Note / highlight creator
   const [selectedQuote, setSelectedQuote] = useState('');
   const [noteText, setNoteText] = useState('');
+  const [notePreview, setNotePreview] = useState(false);
   const [hlColor, setHlColor] = useState<HighlightColor>('amber');
+  const [bookFormat, setBookFormat] = useState<SupportedEbookFormat>(() =>
+    loadBookFormat(book.id, book.category)
+  );
+  const [typoPrefs, updateTypoPrefs] = useTypographyPrefs();
 
   // AI analysis state
   const [aiKind, setAiKind] = useState<BookAnalysisKind>('chapter');
@@ -112,6 +134,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
   const [aiError, setAiError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const noteTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -124,13 +147,19 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
         if (!buffer) {
           if (active) {
             setLoadError(
-              "Le fichier EPUB n'est pas stocké sur cet appareil. Réimportez-le pour reprendre la lecture hors ligne."
+              "Le fichier du livre n'est pas stocké sur cet appareil. Réimportez-le pour reprendre la lecture hors ligne."
             );
           }
           return;
         }
-        const docBook = await parseEpubBuffer(buffer);
+        const detected = loadBookFormat(book.id, book.category);
+        const { parsed: docBook, format } = await parseEbookBuffer(
+          buffer,
+          book.title,
+          detected
+        );
         if (!active) return;
+        setBookFormat(format);
         setParsed(docBook);
         const safeIdx = Math.min(book.lastChapterIndex || 0, docBook.chapters.length - 1);
         setChapterIndex(Math.max(0, safeIdx));
@@ -145,7 +174,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
         }
       } catch (err) {
         if (active) {
-          setLoadError(err instanceof Error ? err.message : 'Erreur de lecture du fichier EPUB.');
+          setLoadError(err instanceof Error ? err.message : 'Erreur de lecture du livre électronique.');
         }
       } finally {
         if (active) setLoading(false);
@@ -156,7 +185,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
       active = false;
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [book.id, book.lastChapterIndex, loadBookAnnotations, loadBookAnalyses]);
+  }, [book.id, book.title, book.category, book.lastChapterIndex, loadBookAnnotations, loadBookAnalyses]);
 
   // Restore scroll position when opening initial chapter
   useEffect(() => {
@@ -283,7 +312,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
       const compareChapter =
         aiKind === 'comparison' ? parsed.chapters[compareIdx] : undefined;
 
-      const res = await fetch('/api/ai/analyze-book', {
+      const res = await fetch(apiUrl('/api/ai/analyze-book'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -427,18 +456,28 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
               </button>
             </div>
           ) : currentChapter ? (
-            <div className="max-w-[720px] mx-auto px-6 sm:px-10 py-10">
+            <div
+              className="mx-auto px-5 py-8 sm:px-10 sm:py-10"
+              style={{
+                maxWidth:
+                  typoPrefs.contentWidth === 'narrow'
+                    ? '640px'
+                    : typoPrefs.contentWidth === 'wide'
+                    ? '980px'
+                    : '760px',
+              }}
+            >
               {/* Reading customization bar */}
               <div
-                className={`flex flex-wrap items-center justify-between gap-3 pb-4 mb-8 border-b text-xs ${themeStyle.border}`}
+                className={`mb-8 flex flex-wrap items-center justify-between gap-2.5 border-b pb-4 text-xs ${themeStyle.border}`}
               >
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   {(['alabaster', 'sepia', 'night'] as ReaderTheme[]).map((t) => (
                     <button
                       key={t}
                       type="button"
                       onClick={() => handleSavePrefs(t, readerFont, fontSize)}
-                      className={`px-2.5 py-1 rounded border cursor-pointer ${
+                      className={`cursor-pointer rounded px-2.5 py-1 border ${
                         readerTheme === t
                           ? 'border-current font-medium'
                           : 'border-transparent opacity-65 hover:opacity-100'
@@ -448,23 +487,47 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                     </button>
                   ))}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <select
                     value={readerFont}
                     onChange={(e) => handleSavePrefs(readerTheme, e.target.value as ReaderFont, fontSize)}
                     aria-label="Police de lecture"
-                    className="bg-transparent border border-current/20 rounded px-2 py-1 text-xs cursor-pointer"
+                    className="cursor-pointer rounded border border-current/20 bg-transparent px-2 py-1 text-xs"
                   >
                     {(Object.entries(READER_FONTS) as [ReaderFont, { label: string }][]).map(([k, v]) => (
-                      <option key={k} value={k} className="text-[#1C1917] bg-white">
+                      <option key={k} value={k} className="bg-white text-[#1C1917]">
                         {v.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={typoPrefs.lineHeight}
+                    onChange={(e) => updateTypoPrefs({ lineHeight: e.target.value as TypoLineHeight })}
+                    aria-label="Interligne"
+                    className="cursor-pointer rounded border border-current/20 bg-transparent px-2 py-1 text-xs"
+                  >
+                    {LINE_HEIGHT_OPTIONS.map((l) => (
+                      <option key={l.id} value={l.id} className="bg-white text-[#1C1917]">
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={typoPrefs.contentWidth}
+                    onChange={(e) => updateTypoPrefs({ contentWidth: e.target.value as TypoContentWidth })}
+                    aria-label="Largeur du texte"
+                    className="hidden cursor-pointer rounded border border-current/20 bg-transparent px-2 py-1 text-xs sm:inline-block"
+                  >
+                    {CONTENT_WIDTH_OPTIONS.map((w) => (
+                      <option key={w.id} value={w.id} className="bg-white text-[#1C1917]">
+                        {w.label}
                       </option>
                     ))}
                   </select>
                   <button
                     type="button"
                     onClick={() => handleSavePrefs(readerTheme, readerFont, Math.max(14, fontSize - 1))}
-                    className="px-2 py-0.5 rounded border border-current/20 cursor-pointer"
+                    className="cursor-pointer rounded border border-current/20 px-2 py-0.5"
                   >
                     A-
                   </button>
@@ -472,7 +535,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                   <button
                     type="button"
                     onClick={() => handleSavePrefs(readerTheme, readerFont, Math.min(26, fontSize + 1))}
-                    className="px-2 py-0.5 rounded border border-current/20 cursor-pointer"
+                    className="cursor-pointer rounded border border-current/20 px-2 py-0.5"
                   >
                     A+
                   </button>
@@ -501,10 +564,10 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                 </div>
               )}
 
-              <p className="text-xs opacity-60 mb-2 tabular-nums">
-                Chapitre {chapterIndex + 1} sur {parsed!.chapters.length}
+              <p className="mb-2 text-xs tabular-nums opacity-60">
+                {EBOOK_FORMAT_META[bookFormat].label} · Section {chapterIndex + 1} sur {parsed!.chapters.length}
               </p>
-              <h1 className="font-serif text-3xl sm:text-4xl font-medium mb-8 leading-tight">
+              <h1 className="mb-8 font-serif text-3xl font-medium leading-tight sm:text-4xl">
                 {currentChapter.title}
               </h1>
 
@@ -513,8 +576,11 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                 style={{
                   fontFamily: READER_FONTS[readerFont].css,
                   fontSize: `${fontSize}px`,
+                  lineHeight:
+                    LINE_HEIGHT_OPTIONS.find((l) => l.id === typoPrefs.lineHeight)?.value || 1.72,
+                  textAlign: typoPrefs.textAlign,
                 }}
-                // HTML has been strictly sanitized via DOMPurify inside parseEpubBuffer()
+                // HTML has been strictly sanitized via DOMPurify inside parseEbookBuffer()
                 dangerouslySetInnerHTML={{ __html: renderedHtml }}
               />
 
@@ -633,29 +699,55 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
 
               {sideTab === 'notes' && (
                 <div className="space-y-4">
-                  <div className="p-3.5 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] bg-[#FBF9F5] dark:bg-[#111316] space-y-2.5">
-                    <p className="text-xs font-medium text-[#1C1917] dark:text-[#F2EFEA]">
-                      Ajouter une note ou un surlignage
-                    </p>
+                  <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-[var(--app-ink)]">
+                        Ajouter une note ou un surlignage
+                      </p>
+                      <TypographyPopoverButton compact />
+                    </div>
                     <textarea
                       rows={2}
                       value={selectedQuote}
                       onChange={(e) => setSelectedQuote(e.target.value)}
                       placeholder="Citation (sélectionnez un passage dans le texte)…"
-                      className="w-full px-2.5 py-2 text-xs rounded border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21]"
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2 text-xs text-[var(--app-ink)]"
                     />
-                    <textarea
-                      rows={2}
-                      value={noteText}
-                      onChange={(e) => setNoteText(e.target.value)}
-                      placeholder="Ma réflexion ou annotation…"
-                      className="w-full px-2.5 py-2 text-xs rounded border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21]"
-                    />
+                    <div>
+                      <FormattedNoteToolbar
+                        compact
+                        value={noteText}
+                        onChange={setNoteText}
+                        textareaRef={noteTextareaRef}
+                        previewMode={notePreview}
+                        onTogglePreview={() => setNotePreview((v) => !v)}
+                      />
+                      {notePreview ? (
+                        <div className="min-h-[82px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                          {noteText.trim() ? (
+                            <MarkdownText text={noteText} compact />
+                          ) : (
+                            <p className="text-xs italic text-[var(--app-ink-muted)]">
+                              Aucun texte à prévisualiser.
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <textarea
+                          ref={noteTextareaRef}
+                          rows={3}
+                          value={noteText}
+                          onChange={(e) => setNoteText(e.target.value)}
+                          placeholder="Ma réflexion ou annotation (Markdown pris en charge)…"
+                          className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-2 text-xs text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
+                        />
+                      )}
+                    </div>
                     <div className="flex items-center justify-between">
                       <select
                         value={hlColor}
                         onChange={(e) => setHlColor(e.target.value as HighlightColor)}
-                        className="text-xs px-2 py-1 rounded border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21]"
+                        className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-xs text-[var(--app-ink)]"
                       >
                         <option value="amber">Ambre</option>
                         <option value="sage">Sauge</option>
@@ -663,9 +755,12 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                       </select>
                       <button
                         type="button"
-                        onClick={handleSaveHighlight}
+                        onClick={() => {
+                          handleSaveHighlight();
+                          setNotePreview(false);
+                        }}
                         disabled={!selectedQuote.trim() && !noteText.trim()}
-                        className="px-3 py-1.5 text-xs font-medium rounded bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] disabled:opacity-40 cursor-pointer"
+                        className="app-accent-btn cursor-pointer rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-40"
                       >
                         Enregistrer
                       </button>
@@ -673,7 +768,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                   </div>
 
                   {annotations.length === 0 ? (
-                    <p className="text-xs text-[#57534E] dark:text-[#A6A29A] text-center py-4">
+                    <p className="py-4 text-center text-xs text-[var(--app-ink-muted)]">
                       Aucun signet ni annotation pour l’instant.
                     </p>
                   ) : (
@@ -681,13 +776,13 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                       {annotations.map((ann) => (
                         <div
                           key={ann.id}
-                          className="p-3 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-xs space-y-1"
+                          className="space-y-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5 text-xs"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <button
                               type="button"
                               onClick={() => goToChapter(ann.chapterIndex)}
-                              className="font-medium text-[#1E3A5F] dark:text-[#7EA6D8] hover:underline truncate cursor-pointer"
+                              className="cursor-pointer truncate font-medium text-[var(--app-accent)] hover:underline"
                             >
                               {ann.type === 'bookmark' ? 'Signet · ' : ''}
                               {ann.chapterTitle}
@@ -699,13 +794,17 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                                 setAnnotations((prev) => prev.filter((a) => a.id !== ann.id));
                               }}
                               aria-label="Supprimer"
-                              className="text-[#57534E] hover:text-[#B91C1C] cursor-pointer"
+                              className="cursor-pointer text-[var(--app-ink-muted)] hover:text-red-600"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                          {ann.quote && <p className="italic text-[#3F3A35] dark:text-[#D5D0C7]">« {ann.quote} »</p>}
-                          {ann.note && <p className="text-[#57534E] dark:text-[#A6A29A]">{ann.note}</p>}
+                          {ann.quote && (
+                            <blockquote className="border-l-2 border-[var(--app-gold)]/70 pl-2.5 font-serif italic text-[var(--app-ink)]">
+                              « {ann.quote} »
+                            </blockquote>
+                          )}
+                          {ann.note && <MarkdownText text={ann.note} compact />}
                         </div>
                       ))}
                     </div>
@@ -794,18 +893,27 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                     <p className="text-xs text-[#B91C1C] dark:text-[#F87171]">{aiError}</p>
                   )}
 
+                  {analyses.length > 0 && (
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--app-ink-muted)]">
+                        {analyses.length} analyse{analyses.length > 1 ? 's' : ''} enregistrée{analyses.length > 1 ? 's' : ''}
+                      </p>
+                      <TypographyPopoverButton compact />
+                    </div>
+                  )}
+
                   {analyses.map((a) => (
                     <article
                       key={a.id}
-                      className="p-4 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] space-y-3 text-xs"
+                      className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 text-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <p className="font-medium text-[#1C1917] dark:text-[#F2EFEA]">
+                          <p className="font-medium text-[var(--app-ink)]">
                             {ANALYSIS_KIND_LABELS[a.kind]}
                           </p>
                           {a.chapterTitle && (
-                            <p className="text-[11px] text-[#57534E] dark:text-[#A6A29A]">
+                            <p className="text-[11px] text-[var(--app-ink-muted)]">
                               {a.chapterTitle}
                             </p>
                           )}
@@ -817,31 +925,31 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                             setAnalyses((prev) => prev.filter((item) => item.id !== a.id));
                           }}
                           aria-label="Supprimer l'analyse"
-                          className="text-[#57534E] hover:text-[#B91C1C] cursor-pointer"
+                          className="cursor-pointer text-[var(--app-ink-muted)] hover:text-red-600"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
 
                       <div>
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-[#8B6D3B] dark:text-[#C4A56E] mb-1">
+                        <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--app-gold)]">
                           Idées de l’auteur
                         </p>
-                        <MarkdownText text={a.authorIdeas} className="text-xs" />
+                        <MarkdownText text={a.authorIdeas} compact />
                       </div>
 
-                      <div className="pt-2 border-t border-[#ECE7DF] dark:border-[#262B33]">
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-[#1E3A5F] dark:text-[#7EA6D8] mb-1">
+                      <div className="border-t border-[var(--app-border)] pt-2.5">
+                        <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--app-accent)]">
                           Références bibliques
                         </p>
-                        <MarkdownText text={a.bibleReferences} className="text-xs" />
+                        <MarkdownText text={a.bibleReferences} compact />
                       </div>
 
-                      <div className="pt-2 border-t border-[#ECE7DF] dark:border-[#262B33]">
-                        <p className="text-[11px] font-medium uppercase tracking-wider text-[#57534E] dark:text-[#A6A29A] mb-1">
+                      <div className="border-t border-[var(--app-border)] pt-2.5">
+                        <p className="mb-1 text-[11px] font-medium uppercase tracking-wider text-[var(--app-ink-muted)]">
                           Analyse & pistes proposées par l’IA
                         </p>
-                        <MarkdownText text={a.aiInsights} className="text-xs" />
+                        <MarkdownText text={a.aiInsights} compact />
                       </div>
                     </article>
                   ))}

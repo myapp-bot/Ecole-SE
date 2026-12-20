@@ -8,6 +8,7 @@
         "uid": { "type": "string", "maxLength": 128 },
         "displayName": { "type": "string", "maxLength": 120 },
         "theme": { "type": "string", "enum": ["light", "dark"] },
+        "appTheme": { "type": "string", "enum": ["alabaster", "ivory", "sage", "night", "obsidian"] },
         "readerTheme": { "type": "string", "enum": ["alabaster", "sepia", "night"] },
         "readerFont": { "type": "string", "enum": ["lora", "cormorant", "manrope"] },
         "readerFontSize": { "type": "number" },
@@ -35,7 +36,7 @@
       "properties": {
         "ownerId": { "type": "string", "maxLength": 128 },
         "title": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "category": { "type": "string", "enum": ["bible", "prayer", "theme", "books", "character", "teaching"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
         "description": { "type": "string", "maxLength": 1000 },
         "targetValue": { "type": "number" },
         "currentValue": { "type": "number" },
@@ -322,6 +323,35 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "title", "durationMin", "bgTrack", "loopMode", "pauseBetweenSec", "hasVoice", "voiceDurationSec", "voiceSizeBytes", "createdAt", "updatedAt"]
+    },
+    "Affirmation": {
+      "title": "Affirmation / Declaration / Visualization",
+      "description": "Personal spiritual affirmation, declaration, or visualization linked to verses, goals, prayers, meditations, or sermons with daily repetition counters.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "statement": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "visualization": { "type": "string", "maxLength": 2000 },
+        "kind": { "type": "string", "enum": ["affirmation", "declaration", "visualization"] },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "scriptureRef": { "type": "string", "maxLength": 200 },
+        "scriptureText": { "type": "string", "maxLength": 4000 },
+        "dailyTarget": { "type": "number" },
+        "todayCount": { "type": "number" },
+        "todayDate": { "type": "string", "maxLength": 10 },
+        "totalCount": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "lastPracticedDate": { "type": "string", "maxLength": 10 },
+        "isFavorite": { "type": "boolean" },
+        "linkedGoalId": { "type": "string", "maxLength": 128 },
+        "linkedPrayerId": { "type": "string", "maxLength": 128 },
+        "linkedMeditationId": { "type": "string", "maxLength": 128 },
+        "linkedSermonId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "statement", "kind", "category", "dailyTarget", "todayCount", "todayDate", "totalCount", "streakDays", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -388,6 +418,10 @@
     "/users/{userId}/meditations/{meditationId}": {
       "schema": { "$ref": "#/entities/MeditationSession" },
       "description": "Saved deep meditation sessions owned by userId."
+    },
+    "/users/{userId}/affirmations/{affirmationId}": {
+      "schema": { "$ref": "#/entities/Affirmation" },
+      "description": "Affirmations, declarations, and visualizations with daily counters linked to other resources."
     }
   }
 }

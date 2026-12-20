@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   Clock,
   Download,
   Flag,
@@ -15,12 +16,23 @@ import {
   Trash2,
   Upload,
   Volume2,
+  X,
 } from 'lucide-react';
-import { MarkdownText } from '../components/MarkdownText';
-import { useWorkspace } from '../context/WorkspaceContext';
+import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
+import { CategorySelect } from '../components/CategorySelect';
 import {
+  FormattedNoteToolbar,
+  TypographyPopoverButton,
+} from '../components/FormattedNoteToolbar';
+import { MarkdownText } from '../components/MarkdownText';
+import { useSectionCategories } from '../lib/customCategories';
+import { useWorkspace } from '../context/WorkspaceContext';
+import { apiUrl } from '../lib/api';
+import {
+  AudioGainBooster,
   AudioRecorderController,
   deleteAudioBlob,
+  formatDb,
   loadAudioBlob,
   saveAudioBlob,
 } from '../lib/audio';
@@ -74,12 +86,21 @@ function emptyNote(): Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updated
 export function SermonNotesView() {
   const { sermonNotes, saveSermonNote, updateSermonNoteAiSummary, removeSermonNote, showToast } =
     useWorkspace();
+  const {
+    categories: noteCategories,
+    customCategories: customNoteCategories,
+    addCategory: addNoteCategory,
+    removeCategory: removeNoteCategory,
+  } = useSectionCategories('sermonNotes', SERMON_NOTE_CATEGORIES);
 
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [searchText, setSearchText] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptyNote);
   const [saving, setSaving] = useState(false);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
+  const [notesPreview, setNotesPreview] = useState(false);
+  const notesRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Audio recording
   const recorderRef = useRef<AudioRecorderController | null>(null);
@@ -88,6 +109,7 @@ export function SermonNotesView() {
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
+  const [recGainDb, setRecGainDb] = useState(0);
   const [markerLabel, setMarkerLabel] = useState('');
 
   // Audio playback
@@ -95,6 +117,7 @@ export function SermonNotesView() {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [pendingBlob, setPendingBlob] = useState<Blob | null>(null);
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const [playGainDb, setPlayGainDb] = useState(0);
 
   // AI Summary
   const [aiLoading, setAiLoading] = useState(false);
@@ -126,6 +149,16 @@ export function SermonNotesView() {
       audioElRef.current.playbackRate = playbackSpeed;
     }
   }, [playbackSpeed, audioUrl]);
+
+  useEffect(() => {
+    recorderRef.current?.setGainDb(recGainDb);
+  }, [recGainDb]);
+
+  useEffect(() => {
+    if (audioElRef.current) {
+      AudioGainBooster.setElementGainDb(audioElRef.current, playGainDb);
+    }
+  }, [playGainDb, audioUrl]);
 
   const replaceAudioUrl = (nextBlob: Blob | null) => {
     setAudioUrl((prev) => {
@@ -179,7 +212,7 @@ export function SermonNotesView() {
       const ctrl = new AudioRecorderController();
       recorderRef.current = ctrl;
       setRecElapsed(0);
-      await ctrl.start(bitrateBps, (lvl) => setMicLevel(lvl));
+      await ctrl.start(bitrateBps, (lvl) => setMicLevel(lvl), recGainDb);
       setRecState('recording');
     } catch {
       showToast('Accès au microphone refusé ou indisponible.');
@@ -236,6 +269,18 @@ export function SermonNotesView() {
     }));
     setMarkerLabel('');
     showToast(`Repère ajouté à ${stamp}.`);
+  };
+
+  const handleRemoveMarker = (idx: number) => {
+    setDraft((prev) => ({
+      ...prev,
+      markers: (prev.markers || []).filter((_, i) => i !== idx),
+    }));
+  };
+
+  const handleClearMarkers = () => {
+    setDraft((prev) => ({ ...prev, markers: [] }));
+    showToast('Repères effacés.');
   };
 
   const handleImportAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -298,6 +343,10 @@ export function SermonNotesView() {
   };
 
   const handleRemoveAudio = async () => {
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.currentTime = 0;
+    }
     setPendingBlob(null);
     replaceAudioUrl(null);
     if (selectedId) {
@@ -309,8 +358,9 @@ export function SermonNotesView() {
       audioDurationSec: 0,
       audioSizeBytes: 0,
       audioMimeType: '',
+      markers: [],
     }));
-    showToast('Audio retiré.');
+    showToast('Audio et repères associés retirés.');
   };
 
   const handleDownloadAudio = () => {
@@ -333,7 +383,7 @@ export function SermonNotesView() {
     }
     setAiLoading(true);
     try {
-      const res = await fetch('/api/ai/sermon-note-summary', {
+      const res = await fetch(apiUrl('/api/ai/sermon-note-summary'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -385,7 +435,7 @@ export function SermonNotesView() {
             Écoute & mémorisation
           </p>
           <h2 className="mt-1 font-serif text-3xl font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
-            Notes de sermons & audio
+            Notes de sermon & audio
           </h2>
           <p className="mt-1 text-sm text-[#6B655D] dark:text-[#A39E96]">
             Enregistrez les prédications en audio compressé haute clarté (Opus mono local), placez des repères horodatés et classez vos notes.
@@ -421,7 +471,7 @@ export function SermonNotesView() {
             className="w-full rounded-lg border border-[#DDD6CA] bg-white px-3 py-2 text-xs dark:border-[#303640] dark:bg-[#191C21]"
           >
             <option value="all">Toutes les catégories ({sermonNotes.length})</option>
-            {SERMON_NOTE_CATEGORIES.map((c) => (
+            {noteCategories.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
@@ -479,7 +529,7 @@ export function SermonNotesView() {
               value={draft.title}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
               placeholder="Titre du sermon écouté…"
-              className="min-w-[200px] flex-1 bg-transparent font-serif text-2xl font-semibold focus:outline-none"
+              className="w-full min-w-0 flex-1 bg-transparent font-serif text-xl font-semibold focus:outline-none sm:text-2xl"
             />
             <div className="flex items-center gap-2">
               {selectedId && (
@@ -594,10 +644,61 @@ export function SermonNotesView() {
               )}
             </div>
 
+            {/* Recording Gain (dB) */}
+            <label className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#6B655D] dark:text-[#A39E96]">
+              <span className="shrink-0 font-medium">Gain micro</span>
+              <input
+                type="range"
+                min={-12}
+                max={18}
+                step={1}
+                value={recGainDb}
+                onChange={(e) => setRecGainDb(Number(e.target.value))}
+                className="min-w-[120px] flex-1 accent-[var(--app-accent)]"
+              />
+              <span className="w-12 text-right font-mono font-semibold tabular-nums text-[#1C1917] dark:text-[#F2EFEA]">
+                {formatDb(recGainDb)}
+              </span>
+              {recGainDb !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRecGainDb(0)}
+                  className="rounded border border-[#DDD6CA] px-1.5 py-0.5 text-[10px] hover:bg-white dark:border-[#303640] dark:hover:bg-[#191C21]"
+                >
+                  0 dB
+                </button>
+              )}
+            </label>
+
             {/* Playback player */}
             {audioUrl && (
               <div className="space-y-2 border-t border-[#E4DFD6] pt-3 dark:border-[#2A2F38]">
                 <audio ref={audioElRef} controls src={audioUrl} className="w-full" />
+                <label className="flex flex-wrap items-center gap-2.5 text-[11px] text-[#6B655D] dark:text-[#A39E96]">
+                  <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="shrink-0 font-medium">Gain lecture</span>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={playGainDb}
+                    onChange={(e) => setPlayGainDb(Number(e.target.value))}
+                    className="min-w-[120px] flex-1 accent-[var(--app-gold)]"
+                  />
+                  <span className="w-12 text-right font-mono font-semibold tabular-nums text-[#1C1917] dark:text-[#F2EFEA]">
+                    {formatDb(playGainDb)}
+                  </span>
+                  {playGainDb !== 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPlayGainDb(0)}
+                      className="rounded border border-[#DDD6CA] px-1.5 py-0.5 text-[10px] hover:bg-white dark:border-[#303640] dark:hover:bg-[#191C21]"
+                    >
+                      0 dB
+                    </button>
+                  )}
+                </label>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div className="flex items-center gap-1">
                     <span className="text-[#6B655D] dark:text-[#A39E96]">Vitesse :</span>
@@ -640,50 +741,81 @@ export function SermonNotesView() {
               </div>
             )}
 
-            {/* Timestamped Markers */}
-            <div className="flex flex-wrap items-center gap-2 border-t border-[#E4DFD6] pt-3 dark:border-[#2A2F38]">
-              <input
-                type="text"
-                value={markerLabel}
-                onChange={(e) => setMarkerLabel(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddMarker();
-                  }
-                }}
-                placeholder="Libellé du repère (ex: Citation forte, prière…)"
-                className="flex-1 rounded-lg border border-[#DDD6CA] bg-white px-2.5 py-1.5 text-xs focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#191C21]"
-              />
-              <button
-                type="button"
-                onClick={handleAddMarker}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#8B6D3B]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#6F5327] hover:bg-[#FBF6EC] dark:border-[#C4A56E]/35 dark:bg-[#191C21] dark:text-[#DEC28F]"
-              >
-                <Flag className="h-3 w-3" />
-                Poser repère
-              </button>
-            </div>
+            {/* Timestamped Markers (only active when audio is present or recording) */}
+            {(audioUrl || recState !== 'idle') && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-[#E4DFD6] pt-3 dark:border-[#2A2F38]">
+                <input
+                  type="text"
+                  value={markerLabel}
+                  onChange={(e) => setMarkerLabel(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddMarker();
+                    }
+                  }}
+                  placeholder="Libellé du repère (ex: Citation forte, prière…)"
+                  className="min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-white px-2.5 py-1.5 text-xs focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#191C21]"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddMarker}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#8B6D3B]/40 bg-white px-3 py-1.5 text-xs font-medium text-[#6F5327] hover:bg-[#FBF6EC] dark:border-[#C4A56E]/35 dark:bg-[#191C21] dark:text-[#DEC28F]"
+                >
+                  <Flag className="h-3 w-3" />
+                  Poser repère
+                </button>
+              </div>
+            )}
 
             {draft.markers && draft.markers.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {draft.markers.map((m, idx) => (
+              <div className="space-y-1.5 border-t border-[#E4DFD6] pt-2.5 dark:border-[#2A2F38]">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#7A746B]">
+                  <span>
+                    Repères ({draft.markers.length})
+                    {!audioUrl && recState === 'idle' ? ' — aucun audio associé' : ''}
+                  </span>
                   <button
-                    key={idx}
                     type="button"
-                    onClick={() => {
-                      const sec = parseMarkerSec(m);
-                      if (audioElRef.current) {
-                        audioElRef.current.currentTime = sec;
-                        audioElRef.current.play().catch(() => {});
-                      }
-                    }}
-                    className="rounded-md border border-[#E4DFD6] bg-white px-2 py-1 text-[11px] hover:border-[#1E3A5F] dark:border-[#303640] dark:bg-[#191C21]"
-                    title="Aller à ce moment de l'audio"
+                    onClick={handleClearMarkers}
+                    className="text-rose-600 hover:underline dark:text-rose-400"
                   >
-                    {m}
+                    Effacer les repères
                   </button>
-                ))}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {draft.markers.map((m, idx) => (
+                    <span
+                      key={`${m}-${idx}`}
+                      className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#E4DFD6] bg-white pl-2 pr-1 py-0.5 text-[11px] dark:border-[#303640] dark:bg-[#191C21]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sec = parseMarkerSec(m);
+                          if (audioElRef.current && audioUrl) {
+                            audioElRef.current.currentTime = sec;
+                            audioElRef.current.play().catch(() => {});
+                          }
+                        }}
+                        className={`truncate text-left ${
+                          audioUrl ? 'hover:text-[#1E3A5F] dark:hover:text-[#7EA6D8]' : 'cursor-default opacity-70'
+                        }`}
+                        title={audioUrl ? 'Aller à ce moment de l’audio' : 'Aucun audio chargé'}
+                      >
+                        {m}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMarker(idx)}
+                        aria-label="Supprimer ce repère"
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-[#8A8277] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </div>
@@ -708,20 +840,19 @@ export function SermonNotesView() {
                 className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
               />
             </label>
-            <label className="text-xs">
+            <div className="text-xs">
               <span className="text-[#6B655D] dark:text-[#A39E96]">Catégorie</span>
-              <select
+              <CategorySelect
+                className="mt-1"
                 value={draft.category}
-                onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
-              >
-                {SERMON_NOTE_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
+                onChange={(next) => setDraft({ ...draft, category: next })}
+                categories={noteCategories}
+                customCategories={customNoteCategories}
+                onAddCategory={addNoteCategory}
+                onRemoveCustomCategory={removeNoteCategory}
+                selectClassName="min-h-[38px] min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
+              />
+            </div>
             <label className="text-xs">
               <span className="text-[#6B655D] dark:text-[#A39E96]">Date</span>
               <input
@@ -731,8 +862,18 @@ export function SermonNotesView() {
                 className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
               />
             </label>
-            <label className="text-xs">
-              <span className="text-[#6B655D] dark:text-[#A39E96]">Référence biblique</span>
+            <div className="text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B655D] dark:text-[#A39E96]">Référence biblique</span>
+                <button
+                  type="button"
+                  onClick={() => setVersePickerOpen(true)}
+                  className="inline-flex items-center gap-1 font-medium text-[var(--app-accent)] hover:underline"
+                >
+                  <BookOpen className="h-3 w-3" />
+                  Verset
+                </button>
+              </div>
               <input
                 type="text"
                 value={draft.scriptureRef || ''}
@@ -740,7 +881,7 @@ export function SermonNotesView() {
                 placeholder="Ex: Romains 8:1-17"
                 className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
               />
-            </label>
+            </div>
             <label className="text-xs">
               <span className="text-[#6B655D] dark:text-[#A39E96]">Tags (séparés par virgules)</span>
               <input
@@ -754,37 +895,79 @@ export function SermonNotesView() {
           </div>
 
           {/* Notes Area */}
-          <label className="block text-xs">
-            <span className="text-[#6B655D] dark:text-[#A39E96]">Notes prises pendant l’écoute</span>
-            <textarea
-              rows={9}
-              value={draft.notes || ''}
-              onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
-              placeholder="Notez les idées clés, les passages lus, ce qui touche votre cœur et les questions à approfondir…"
-              className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm leading-relaxed focus:border-[#1E3A5F] focus:outline-none dark:border-[#303640] dark:bg-[#111316]"
-            />
-          </label>
+          <div className="space-y-1 text-xs">
+            <span className="block text-[var(--app-ink-muted)]">
+              Notes prises pendant l’écoute (formatage personnalisable)
+            </span>
+            <div>
+              <FormattedNoteToolbar
+                value={draft.notes || ''}
+                onChange={(next) => setDraft({ ...draft, notes: next })}
+                textareaRef={notesRef}
+                previewMode={notesPreview}
+                onTogglePreview={() => setNotesPreview((v) => !v)}
+                onInsertVerse={() => setVersePickerOpen(true)}
+              />
+              {notesPreview ? (
+                <div className="min-h-[210px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+                  {draft.notes?.trim() ? (
+                    <MarkdownText text={draft.notes} />
+                  ) : (
+                    <p className="text-xs italic text-[var(--app-ink-muted)]">
+                      Aucune note à prévisualiser.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={notesRef}
+                  rows={9}
+                  value={draft.notes || ''}
+                  onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
+                  placeholder="Notez les idées clés, les passages lus, ce qui touche votre cœur et les questions à approfondir…"
+                  className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-sm leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
+                />
+              )}
+            </div>
+          </div>
 
           {/* AI Summary */}
-          <div className="space-y-3 border-t border-[#EFEAE0] pt-4 dark:border-[#262B33]">
-            <button
-              type="button"
-              onClick={handleAiSummary}
-              disabled={aiLoading}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B6D3B]/40 bg-[#FBF6EC] px-3.5 py-2 text-xs font-medium text-[#6F5327] hover:bg-[#F3E8CE] disabled:opacity-60 dark:border-[#C4A56E]/35 dark:bg-[#231F17] dark:text-[#DEC28F]"
-            >
-              {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              Synthétiser mes notes avec l’IA
-            </button>
+          <div className="space-y-3 border-t border-[var(--app-border)] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleAiSummary}
+                disabled={aiLoading}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-gold)]/40 bg-[var(--app-surface-muted)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:opacity-90 disabled:opacity-60"
+              >
+                {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[var(--app-gold)]" />}
+                Synthétiser mes notes avec l’IA
+              </button>
+              {draft.aiSummary && <TypographyPopoverButton compact />}
+            </div>
 
             {draft.aiSummary && (
-              <div className="rounded-xl border border-[#E6DAC2] bg-[#FBF8F1] p-4 text-xs leading-relaxed dark:border-[#3A3327] dark:bg-[#1C1813]">
+              <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
                 <MarkdownText text={draft.aiSummary} />
               </div>
             )}
           </div>
         </section>
       </div>
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Insérer un verset dans vos notes"
+        onSelect={(h) =>
+          setDraft((prev) => ({
+            ...prev,
+            scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
+            notes: prev.notes
+              ? `${prev.notes}\n\n« ${h.text} » (${h.reference})`
+              : `« ${h.text} » (${h.reference})`,
+          }))
+        }
+      />
     </div>
   );
 }

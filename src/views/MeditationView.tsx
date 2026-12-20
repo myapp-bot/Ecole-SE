@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Loader2,
   Mic,
   Music,
@@ -14,12 +15,25 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
+import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
+import { TypographyPopoverButton } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { VisualImageControl } from '../components/VisualImageControl';
 import { useWorkspace } from '../context/WorkspaceContext';
 import {
+  deleteVisualImage,
+  loadVisualImage,
+  meditationImageKey,
+  saveVisualImage,
+  type CompressedImageResult,
+} from '../lib/visualMedia';
+import { apiUrl } from '../lib/api';
+import {
   AmbientSoundEngine,
+  AudioGainBooster,
   AudioRecorderController,
   deleteAudioBlob,
+  formatDb,
   loadAudioBlob,
   saveAudioBlob,
 } from '../lib/audio';
@@ -95,6 +109,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
   const [draft, setDraft] = useState(emptySession);
   const [saving, setSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
 
   // Ambient sound engine
   const engineRef = useRef<AmbientSoundEngine | null>(null);
@@ -112,6 +127,8 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
   const [pendingVoiceBlob, setPendingVoiceBlob] = useState<Blob | null>(null);
   const [voiceUrl, setVoiceUrl] = useState<string | null>(null);
   const [voiceVolume, setVoiceVolume] = useState(0.9);
+  const [recGainDb, setRecGainDb] = useState(0);
+  const [playGainDb, setPlayGainDb] = useState(0);
   const [recState, setRecState] = useState<'idle' | 'recording' | 'paused'>('idle');
   const [recElapsed, setRecElapsed] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -124,6 +141,12 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
   const [timerSecLeft, setTimerSecLeft] = useState(10 * 60);
   const [breathId, setBreathId] = useState<'off' | 'box' | 'calm'>('off');
   const [breathTick, setBreathTick] = useState(0);
+
+  // Representative meditation image (compressed WebP in IndexedDB)
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imageSizeBytes, setImageSizeBytes] = useState<number>(0);
+  const [pendingImage, setPendingImage] = useState<CompressedImageResult | null>(null);
+  const [markedImageRemoved, setMarkedImageRemoved] = useState(false);
 
   // Init engine
   useEffect(() => {
@@ -147,6 +170,12 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
       if (customBgUrl) URL.revokeObjectURL(customBgUrl);
     };
   }, [customBgUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+    };
+  }, [imageUrl]);
 
   // Apply Bible handoff
   useEffect(() => {
@@ -175,6 +204,16 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
       voiceAudioRef.current.volume = voiceVolume;
     }
   }, [voiceVolume, voiceUrl]);
+
+  useEffect(() => {
+    recorderRef.current?.setGainDb(recGainDb);
+  }, [recGainDb]);
+
+  useEffect(() => {
+    if (voiceAudioRef.current) {
+      AudioGainBooster.setElementGainDb(voiceAudioRef.current, playGainDb);
+    }
+  }, [playGainDb, voiceUrl]);
 
   // Recording elapsed tick
   useEffect(() => {
@@ -292,11 +331,22 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
       const ctrl = new AudioRecorderController();
       recorderRef.current = ctrl;
       setRecElapsed(0);
-      await ctrl.start(32000, (lvl) => setMicLevel(lvl));
+      await ctrl.start(32000, (lvl) => setMicLevel(lvl), recGainDb);
       setRecState('recording');
     } catch {
       showToast('Accès au microphone refusé.');
       setRecState('idle');
+    }
+  };
+
+  const handlePauseResumeRec = () => {
+    if (!recorderRef.current) return;
+    if (recState === 'recording') {
+      recorderRef.current.pause();
+      setRecState('paused');
+    } else if (recState === 'paused') {
+      recorderRef.current.resume();
+      setRecState('recording');
     }
   };
 
@@ -408,6 +458,15 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
         return bg ? URL.createObjectURL(bg.blob) : null;
       });
     }
+
+    setPendingImage(null);
+    setMarkedImageRemoved(false);
+    const imgRec = await loadVisualImage(meditationImageKey(m.id)).catch(() => null);
+    setImageUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return imgRec ? URL.createObjectURL(imgRec.blob) : null;
+    });
+    setImageSizeBytes(imgRec?.sizeBytes || 0);
   };
 
   const handleSave = async () => {
@@ -424,6 +483,9 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
       if (customBgBlob) {
         await saveAudioBlob(`meditation_bg_${tempId}`, customBgBlob, draft.customAudioName);
       }
+      if (pendingImage) {
+        await saveVisualImage(meditationImageKey(tempId), pendingImage);
+      }
       const id = await saveMeditation(draft, selectedId || undefined);
       if (!selectedId && id !== tempId) {
         if (pendingVoiceBlob) {
@@ -434,9 +496,17 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
           await saveAudioBlob(`meditation_bg_${id}`, customBgBlob, draft.customAudioName);
           await deleteAudioBlob(`meditation_bg_${tempId}`).catch(() => {});
         }
+        if (pendingImage) {
+          await saveVisualImage(meditationImageKey(id), pendingImage);
+          await deleteVisualImage(meditationImageKey(tempId)).catch(() => {});
+        }
+      } else if (markedImageRemoved && id) {
+        await deleteVisualImage(meditationImageKey(id)).catch(() => {});
       }
       setPendingVoiceBlob(null);
       setCustomBgBlob(null);
+      setPendingImage(null);
+      setMarkedImageRemoved(false);
       setSelectedId(id);
       showToast('Session de méditation enregistrée.');
     } catch {
@@ -453,7 +523,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
     }
     setAiLoading(true);
     try {
-      const res = await fetch('/api/ai/meditation-guide', {
+      const res = await fetch(apiUrl('/api/ai/meditation-guide'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -531,6 +601,13 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                 if (prev) URL.revokeObjectURL(prev);
                 return null;
               });
+              setPendingImage(null);
+              setMarkedImageRemoved(false);
+              setImageSizeBytes(0);
+              setImageUrl((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return null;
+              });
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6CA] bg-white px-3.5 py-2 text-xs font-medium dark:border-[#303640] dark:bg-[#191C21]"
           >
@@ -583,8 +660,17 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                 <button
                   type="button"
                   onClick={async () => {
+                    await deleteVisualImage(meditationImageKey(m.id)).catch(() => {});
                     await removeMeditation(m.id);
-                    if (selectedId === m.id) setSelectedId(null);
+                    if (selectedId === m.id) {
+                      setSelectedId(null);
+                      setPendingImage(null);
+                      setImageSizeBytes(0);
+                      setImageUrl((prev) => {
+                        if (prev) URL.revokeObjectURL(prev);
+                        return null;
+                      });
+                    }
                     showToast('Session supprimée.');
                   }}
                   className="p-1 text-[#8A8277] hover:text-rose-600"
@@ -599,8 +685,19 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
         {/* Main Studio */}
         <div className="space-y-5 lg:col-span-9">
           {/* Focus & Timer Sanctuary Card */}
-          <div className="rounded-2xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]">
-            <div className="grid gap-6 md:grid-cols-12 md:items-center">
+          <div className="relative overflow-hidden rounded-2xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]">
+            {imageUrl && (
+              <>
+                <img
+                  src={imageUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
+                />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/80 via-white/70 to-white/85 dark:from-[#191C21]/85 dark:via-[#191C21]/75 dark:to-[#191C21]/90" />
+              </>
+            )}
+            <div className="relative grid gap-6 md:grid-cols-12 md:items-center">
               <div className="space-y-3 md:col-span-7">
                 <input
                   type="text"
@@ -609,25 +706,35 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   placeholder="Titre de ce moment (ex: Demeurer dans la paix)"
                   className="w-full bg-transparent font-serif text-2xl font-semibold focus:outline-none"
                 />
-                <input
-                  type="text"
-                  value={draft.scriptureRef || ''}
-                  onChange={(e) => setDraft({ ...draft, scriptureRef: e.target.value })}
-                  placeholder="Passage biblique (ex: Psaume 23:1-3)"
-                  className="w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={draft.scriptureRef || ''}
+                    onChange={(e) => setDraft({ ...draft, scriptureRef: e.target.value })}
+                    placeholder="Passage biblique (ex: Psaume 23:1-3)"
+                    className="min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setVersePickerOpen(true)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Verset
+                  </button>
+                </div>
                 <textarea
                   rows={3}
                   value={draft.scriptureText || ''}
                   onChange={(e) => setDraft({ ...draft, scriptureText: e.target.value })}
                   placeholder="Texte biblique ou pensée centrale à méditer lentement…"
-                  className="w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm italic leading-relaxed dark:border-[#303640] dark:bg-[#111316]"
+                  className="w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5]/95 p-3 text-sm italic leading-relaxed dark:border-[#303640] dark:bg-[#111316]/95"
                   style={{ fontFamily: 'Lora, Georgia, serif' }}
                 />
               </div>
 
               {/* Timer & Breathing Orb */}
-              <div className="flex flex-col items-center justify-center rounded-2xl bg-[#F7F3EC] p-6 text-center dark:bg-[#12151A] md:col-span-5">
+              <div className="flex flex-col items-center justify-center rounded-2xl bg-[#F7F3EC]/90 p-6 text-center backdrop-blur-xs dark:bg-[#12151A]/85 md:col-span-5">
                 <div
                   className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#8B6D3B]/40 bg-white shadow-inner transition-transform duration-1000 dark:border-[#C4A56E]/40 dark:bg-[#1A1E25]"
                   style={{
@@ -718,6 +825,44 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
               </div>
             </div>
           </div>
+
+          {/* Representative Meditation Image (Import compressed or AI) */}
+          <VisualImageControl
+            imageUrl={imageUrl}
+            imageSizeBytes={imageSizeBytes}
+            suggestedPrompt={[draft.title, draft.scriptureRef, draft.intention]
+              .filter(Boolean)
+              .join(' — ')}
+            aspectRatio="16:9"
+            label="Image de contemplation (méditation)"
+            onNotify={showToast}
+            onImageReady={async (compressed, previewUrl) => {
+              setPendingImage(compressed);
+              setMarkedImageRemoved(false);
+              setImageSizeBytes(compressed.sizeBytes);
+              setImageUrl((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return previewUrl;
+              });
+              if (selectedId) {
+                await saveVisualImage(meditationImageKey(selectedId), compressed).catch(() => {});
+                setPendingImage(null);
+              }
+            }}
+            onImageRemove={async () => {
+              setPendingImage(null);
+              setMarkedImageRemoved(true);
+              setImageSizeBytes(0);
+              setImageUrl((prev) => {
+                if (prev) URL.revokeObjectURL(prev);
+                return null;
+              });
+              if (selectedId) {
+                await deleteVisualImage(meditationImageKey(selectedId)).catch(() => {});
+              }
+              showToast('Image retirée.');
+            }}
+          />
 
           {/* Two-column Audio Mixer: Ambient Music + Voice Loop */}
           <div className="grid gap-5 md:grid-cols-2">
@@ -816,12 +961,30 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   <>
                     <button
                       type="button"
+                      onClick={handlePauseResumeRec}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6CA] bg-white px-3 py-2 text-xs font-medium dark:border-[#303640] dark:bg-[#191C21]"
+                    >
+                      {recState === 'recording' ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" /> Reprendre
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleStopRec}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-[#8B3A3A] px-3.5 py-2 text-xs font-medium text-white"
                     >
                       <Square className="h-3.5 w-3.5" />
-                      Arrêter ({formatDuration(recElapsed)})
+                      Terminer ({formatDuration(recElapsed)})
                     </button>
+                    {recState === 'paused' && (
+                      <span className="text-[11px] font-medium text-[var(--app-gold)]">En pause</span>
+                    )}
                     <div className="h-2 w-24 overflow-hidden rounded-full bg-[#E4DFD6] dark:bg-[#2A2F38]">
                       <div
                         className="h-full bg-[#1E3A5F] transition-all duration-75 dark:bg-[#7EA6D8]"
@@ -918,6 +1081,44 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                     {Math.round(voiceVolume * 100)}%
                   </span>
                 </label>
+
+                <label className="flex items-center gap-3 text-xs">
+                  <Mic className="h-4 w-4 shrink-0 text-[#7A746B]" />
+                  <span className="w-24 text-[#6B655D] dark:text-[#A39E96]">
+                    Gain micro
+                  </span>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={18}
+                    step={1}
+                    value={recGainDb}
+                    onChange={(e) => setRecGainDb(Number(e.target.value))}
+                    className="flex-1 accent-[var(--app-accent)]"
+                  />
+                  <span className="w-12 text-right font-mono tabular-nums text-[#7A746B]">
+                    {formatDb(recGainDb)}
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-3 text-xs">
+                  <Volume2 className="h-4 w-4 shrink-0 text-[var(--app-gold)]" />
+                  <span className="w-24 text-[#6B655D] dark:text-[#A39E96]">
+                    Gain voix
+                  </span>
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={playGainDb}
+                    onChange={(e) => setPlayGainDb(Number(e.target.value))}
+                    className="flex-1 accent-[var(--app-gold)]"
+                  />
+                  <span className="w-12 text-right font-mono tabular-nums text-[#7A746B]">
+                    {formatDb(playGainDb)}
+                  </span>
+                </label>
               </div>
             </div>
           </div>
@@ -945,13 +1146,32 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
               </button>
             </div>
             {draft.aiGuide && (
-              <div className="rounded-xl border border-[#E6DAC2] bg-[#FBF8F1] p-4 text-xs leading-relaxed dark:border-[#3A3327] dark:bg-[#1C1813]">
+              <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--app-gold)]">
+                    Guide de méditation
+                  </span>
+                  <TypographyPopoverButton compact />
+                </div>
                 <MarkdownText text={draft.aiGuide} />
               </div>
             )}
           </div>
         </div>
       </div>
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Choisir un verset à méditer"
+        onSelect={(h) =>
+          setDraft((prev) => ({
+            ...prev,
+            scriptureRef: h.reference,
+            scriptureText: h.text,
+            title: prev.title.trim() ? prev.title : `Méditation · ${h.reference}`,
+          }))
+        }
+      />
     </div>
   );
 }

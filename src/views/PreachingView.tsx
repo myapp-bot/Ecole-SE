@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Download,
   Loader2,
   Mic,
@@ -10,8 +11,14 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
+import {
+  FormattedNoteToolbar,
+  TypographyPopoverButton,
+} from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { apiUrl } from '../lib/api';
 import { SERMON_AI_TASKS, SERMON_STATUS_LABELS, todayIso } from '../lib/constants';
 import { PulpitMode } from './PulpitMode';
 import type { Sermon, SermonAiTask, SermonStatus, VerseHandoff } from '../lib/types';
@@ -58,6 +65,9 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
   const [draft, setDraft] = useState(emptyDraft);
   const [saving, setSaving] = useState(false);
   const [pulpitOpen, setPulpitOpen] = useState(false);
+  const [versePickerOpen, setVersePickerOpen] = useState(false);
+  const [devPreview, setDevPreview] = useState(false);
+  const devRef = useRef<HTMLTextAreaElement | null>(null);
 
   // AI panel state
   const [aiOpen, setAiOpen] = useState(false);
@@ -158,7 +168,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
         .join('\n\n')
         .slice(0, 18000);
 
-      const res = await fetch('/api/ai/sermon-assist', {
+      const res = await fetch(apiUrl('/api/ai/sermon-assist'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -332,7 +342,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
               value={draft.title}
               onChange={(e) => setDraft({ ...draft, title: e.target.value })}
               placeholder="Titre de la prédication…"
-              className="min-w-[200px] flex-1 bg-transparent font-serif text-2xl font-semibold text-[#1C1917] placeholder:text-[#A49C91] focus:outline-none dark:text-[#F2EFEA]"
+              className="w-full min-w-0 flex-1 bg-transparent font-serif text-xl font-semibold text-[#1C1917] placeholder:text-[#A49C91] focus:outline-none dark:text-[#F2EFEA] sm:text-2xl"
             />
             <div className="flex items-center gap-1.5">
               <button
@@ -450,17 +460,27 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
             </label>
           </div>
 
-          <label className="block text-xs">
-            <span className="text-[#6B655D] dark:text-[#A39E96]">Texte biblique (affichable en Mode Chaire)</span>
+          <div className="block text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[#6B655D] dark:text-[#A39E96]">Texte biblique (affichable en Mode Chaire)</span>
+              <button
+                type="button"
+                onClick={() => setVersePickerOpen(true)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[var(--app-accent)] hover:underline"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Insérer un verset
+              </button>
+            </div>
             <textarea
               rows={3}
               value={draft.scriptureText || ''}
               onChange={(e) => setDraft({ ...draft, scriptureText: e.target.value })}
-              placeholder="Collez ou importez depuis le module Bible…"
+              placeholder="Collez ou insérez depuis la Bible…"
               className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm leading-relaxed dark:border-[#303640] dark:bg-[#111316]"
               style={{ fontFamily: 'Lora, Georgia, serif' }}
             />
-          </label>
+          </div>
 
           <label className="block text-xs">
             <span className="text-[#6B655D] dark:text-[#A39E96]">Introduction & accroche</span>
@@ -473,19 +493,42 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
             />
           </label>
 
-          <label className="block text-xs">
-            <span className="text-[#6B655D] dark:text-[#A39E96]">
+          <div className="space-y-1 text-xs">
+            <span className="block text-[var(--app-ink-muted)]">
               Développement{' '}
-              <span className="opacity-70">(utilisez « ## Titre » pour découper en diapositives en Mode Chaire)</span>
+              <span className="opacity-75">(utilisez « ## Titre » pour découper en diapositives en Mode Chaire)</span>
             </span>
-            <textarea
-              rows={8}
-              value={draft.development || ''}
-              onChange={(e) => setDraft({ ...draft, development: e.target.value })}
-              placeholder={'## 1. Premier point\n...\n\n## 2. Deuxième point\n...'}
-              className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm leading-relaxed dark:border-[#303640] dark:bg-[#111316]"
-            />
-          </label>
+            <div>
+              <FormattedNoteToolbar
+                value={draft.development || ''}
+                onChange={(next) => setDraft({ ...draft, development: next })}
+                textareaRef={devRef}
+                previewMode={devPreview}
+                onTogglePreview={() => setDevPreview((v) => !v)}
+                onInsertVerse={() => setVersePickerOpen(true)}
+              />
+              {devPreview ? (
+                <div className="min-h-[200px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+                  {draft.development?.trim() ? (
+                    <MarkdownText text={draft.development} />
+                  ) : (
+                    <p className="text-xs italic text-[var(--app-ink-muted)]">
+                      Aucun contenu à prévisualiser.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <textarea
+                  ref={devRef}
+                  rows={8}
+                  value={draft.development || ''}
+                  onChange={(e) => setDraft({ ...draft, development: e.target.value })}
+                  placeholder={'## 1. Premier point\n...\n\n## 2. Deuxième point\n...'}
+                  className="w-full rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-sm leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
+                />
+              )}
+            </div>
+          </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs">
@@ -580,9 +623,15 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
             </button>
 
             {draft.aiSuggestions && (
-              <div className="space-y-3 border-t border-[#E6DAC2] pt-3 dark:border-[#3A3327]">
-                <div className="max-h-96 overflow-y-auto pr-1 text-xs leading-relaxed">
-                  <MarkdownText text={draft.aiSuggestions} />
+              <div className="space-y-3 border-t border-[var(--app-border)] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium uppercase tracking-[0.1em] text-[var(--app-ink-muted)]">
+                    Suggestions IA
+                  </span>
+                  <TypographyPopoverButton compact />
+                </div>
+                <div className="max-h-96 overflow-y-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5 pr-3">
+                  <MarkdownText text={draft.aiSuggestions} compact />
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button
@@ -640,6 +689,20 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
       {pulpitOpen && (
         <PulpitMode sermon={pulpitSermon} onClose={() => setPulpitOpen(false)} />
       )}
+      <BibleVersePickerModal
+        open={versePickerOpen}
+        onClose={() => setVersePickerOpen(false)}
+        title="Insérer un passage dans la prédication"
+        onSelect={(h) =>
+          setDraft((prev) => ({
+            ...prev,
+            scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
+            scriptureText: prev.scriptureText
+              ? `${prev.scriptureText}\n\n${h.reference} — ${h.text}`
+              : `${h.reference} — ${h.text}`,
+          }))
+        }
+      />
     </div>
   );
 }

@@ -1,0 +1,17 @@
+name = "ecole-saint-esprit-sync"
+main = "worker.ts"
+compatibility_date = "2026-01-01"
+
+# Bind your D1 database created with: wrangler d1 create ecole-saint-esprit-db
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "ecole-saint-esprit-db"
+# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional R2 bucket for audio / EPUB cloud backups:
+# [[r2_buckets]]
+# binding = "BACKUPS"
+# bucket_name = "ecole-saint-esprit-backups"
+
+# Configure secrets (NEVER commit values):
+# wrangler secret put LICENSE_SECRET

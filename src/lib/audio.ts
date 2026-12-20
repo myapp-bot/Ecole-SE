@@ -98,6 +98,17 @@ export function pickSupportedAudioMimeType(): string {
   return '';
 }
 
+export function dbToLinear(db: number): number {
+  const clamped = Math.max(-24, Math.min(24, Number.isFinite(db) ? db : 0));
+  return Math.pow(10, clamped / 20);
+}
+
+export function formatDb(db: number): string {
+  const rounded = Math.round(db);
+  if (rounded > 0) return `+${rounded} dB`;
+  return `${rounded} dB`;
+}
+
 export interface RecordedAudioResult {
   blob: Blob;
   mimeType: string;
@@ -109,51 +120,80 @@ export class AudioRecorderController {
   private recorder: MediaRecorder | null = null;
   private chunks: BlobPart[] = [];
   private audioCtx: AudioContext | null = null;
+  private gainNode: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private meterRaf: number | null = null;
   private startMs = 0;
   private accumulatedSec = 0;
   private paused = false;
   private mimeType = '';
+  private currentGainDb = 0;
   private onLevel?: (level: number) => void;
 
-  async start(bitrateBps: number, onLevel?: (level: number) => void): Promise<void> {
+  async start(
+    bitrateBps: number,
+    onLevel?: (level: number) => void,
+    initialGainDb = 0
+  ): Promise<void> {
     this.onLevel = onLevel;
     this.chunks = [];
     this.accumulatedSec = 0;
     this.paused = false;
+    this.currentGainDb = initialGainDb;
 
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
+        // Disable autoGainControl so manual dB gain stays predictable and responsive
+        autoGainControl: false,
       },
     });
     this.mediaStream = stream;
 
-    this.mimeType = pickSupportedAudioMimeType();
-    const options: MediaRecorderOptions = { audioBitsPerSecond: bitrateBps };
-    if (this.mimeType) options.mimeType = this.mimeType;
+    let streamToRecord: MediaStream = stream;
 
-    const recorder = new MediaRecorder(stream, options);
-    this.recorder = recorder;
-    recorder.ondataavailable = (ev) => {
-      if (ev.data && ev.data.size > 0) {
-        this.chunks.push(ev.data);
-      }
-    };
-
-    // Live volume meter
+    // Route mic -> GainNode (dB) -> DynamicsCompressorNode (soft limiter) -> AnalyserNode -> MediaStreamDestination
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.audioCtx = new AudioCtx();
-      const source = this.audioCtx.createMediaStreamSource(stream);
-      this.analyser = this.audioCtx.createAnalyser();
-      this.analyser.fftSize = 256;
-      source.connect(this.analyser);
-      const data = new Uint8Array(this.analyser.frequencyBinCount);
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      this.audioCtx = ctx;
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+
+      const source = ctx.createMediaStreamSource(stream);
+      const gain = ctx.createGain();
+      gain.gain.value = dbToLinear(initialGainDb);
+      this.gainNode = gain;
+
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -3;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 12;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.15;
+
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      this.analyser = analyser;
+
+      source.connect(gain);
+      gain.connect(compressor);
+      compressor.connect(analyser);
+
+      if (typeof ctx.createMediaStreamDestination === 'function') {
+        const dest = ctx.createMediaStreamDestination();
+        compressor.connect(dest);
+        if (dest.stream && dest.stream.getAudioTracks().length > 0) {
+          streamToRecord = dest.stream;
+        }
+      }
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
       const tick = () => {
         if (!this.analyser) return;
         this.analyser.getByteFrequencyData(data);
@@ -165,11 +205,35 @@ export class AudioRecorderController {
       };
       tick();
     } catch {
-      // Optional meter
+      // Fallback gracefully to raw stream if Web Audio graph fails
+      streamToRecord = stream;
     }
+
+    this.mimeType = pickSupportedAudioMimeType();
+    const options: MediaRecorderOptions = { audioBitsPerSecond: bitrateBps };
+    if (this.mimeType) options.mimeType = this.mimeType;
+
+    const recorder = new MediaRecorder(streamToRecord, options);
+    this.recorder = recorder;
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        this.chunks.push(ev.data);
+      }
+    };
 
     recorder.start(1000);
     this.startMs = Date.now();
+  }
+
+  setGainDb(db: number): void {
+    this.currentGainDb = db;
+    if (this.audioCtx && this.gainNode) {
+      this.gainNode.gain.setTargetAtTime(dbToLinear(db), this.audioCtx.currentTime, 0.04);
+    }
+  }
+
+  getGainDb(): number {
+    return this.currentGainDb;
   }
 
   pause(): void {
@@ -233,12 +297,62 @@ export class AudioRecorderController {
       this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
     }
+    this.gainNode = null;
     this.analyser = null;
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((t) => t.stop());
       this.mediaStream = null;
     }
     this.recorder = null;
+  }
+}
+
+// --- Safe Playback Gain Booster (dB) for <audio> elements ---
+const elementNodesMap = new WeakMap<
+  HTMLMediaElement,
+  { ctx: AudioContext; gain: GainNode }
+>();
+
+export class AudioGainBooster {
+  static setElementGainDb(el: HTMLMediaElement | null, db: number): void {
+    if (!el) return;
+    const clampedDb = Math.max(-12, Math.min(12, Number.isFinite(db) ? db : 0));
+    const existing = elementNodesMap.get(el);
+    if (existing) {
+      if (existing.ctx.state === 'suspended') {
+        existing.ctx.resume().catch(() => {});
+      }
+      existing.gain.gain.setTargetAtTime(
+        dbToLinear(clampedDb),
+        existing.ctx.currentTime,
+        0.05
+      );
+      return;
+    }
+    // Avoid attaching a Web Audio graph until gain is actually non-zero to keep native controls snappy
+    if (Math.abs(clampedDb) < 0.1) return;
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      const source = ctx.createMediaElementSource(el);
+      const gain = ctx.createGain();
+      const compressor = ctx.createDynamicsCompressor();
+      compressor.threshold.value = -2;
+      compressor.knee.value = 6;
+      compressor.ratio.value = 10;
+      compressor.attack.value = 0.005;
+      compressor.release.value = 0.15;
+
+      gain.gain.value = dbToLinear(clampedDb);
+      source.connect(gain);
+      gain.connect(compressor);
+      compressor.connect(ctx.destination);
+      elementNodesMap.set(el, { ctx, gain });
+    } catch {
+      // Fallback: if element cannot be connected, leave native volume intact
+    }
   }
 }
 
