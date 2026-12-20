@@ -160,7 +160,7 @@ export function BibleView({
         } else {
           const meta = bibles.find((b) => b.id === selectedBibleId);
           const targetBook =
-            data.books.find((bk) => bk.bookNumber === (meta?.lastBookNumber || bookNumber)) ||
+            data.books.find((bk) => bk.bookNumber === (meta?.lastBookNumber || 10)) ||
             data.books[0];
           if (targetBook) {
             setBookNumber(targetBook.bookNumber);
@@ -173,7 +173,7 @@ export function BibleView({
         }
       })
       .finally(() => setLoadingBible(false));
-  }, [selectedBibleId, bibleCache, ensureBibleLoaded, bibles, showToast, bookNumber]);
+  }, [selectedBibleId, bibleCache, ensureBibleLoaded, bibles, showToast]);
 
   // Load comparison Bibles when compare tab is active
   useEffect(() => {

@@ -112,6 +112,11 @@ export function SermonNotesView() {
   useEffect(() => {
     return () => {
       recorderRef.current?.cleanup();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
     };
   }, [audioUrl]);

@@ -208,13 +208,23 @@ function finalizeBibleData(
   };
 }
 
-function getRowObjects(table: { columns?: string[]; rows?: unknown[][] }): Record<string, unknown>[] {
+function getRowObjects(table: {
+  columns?: Array<string | { name?: string }>;
+  rows?: unknown[][];
+}): Record<string, unknown>[] {
   const cols = Array.isArray(table.columns) ? table.columns : [];
   const rows = Array.isArray(table.rows) ? table.rows : [];
+  const colNames = cols.map((col) =>
+    typeof col === 'string'
+      ? col
+      : col && typeof col === 'object' && typeof col.name === 'string'
+        ? col.name
+        : ''
+  );
   return rows.map((row) => {
     const obj: Record<string, unknown> = {};
-    cols.forEach((col, i) => {
-      obj[col] = row[i];
+    colNames.forEach((colName, i) => {
+      if (colName) obj[colName] = row[i];
     });
     return obj;
   });
@@ -231,7 +241,15 @@ export function parseBibleJsonObject(raw: unknown, fallbackName = 'Bible import√
     'objects' in raw &&
     Array.isArray((raw as { objects: unknown }).objects)
   ) {
-    const db = raw as { name?: string; objects: Array<{ type?: string; name?: string; columns?: string[]; rows?: unknown[][] }> };
+    const db = raw as {
+      name?: string;
+      objects: Array<{
+        type?: string;
+        name?: string;
+        columns?: Array<string | { name?: string }>;
+        rows?: unknown[][];
+      }>;
+    };
     const booksTable = db.objects.find((o) => o.type === 'table' && o.name === 'books');
     const infoTable = db.objects.find((o) => o.type === 'table' && o.name === 'info');
     const versesTable = db.objects.find((o) => o.type === 'table' && o.name === 'verses');
