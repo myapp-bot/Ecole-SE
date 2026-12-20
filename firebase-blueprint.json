@@ -1,0 +1,393 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user preferences, reminder schedules, and AI privacy consent settings.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "readerTheme": { "type": "string", "enum": ["alabaster", "sepia", "night"] },
+        "readerFont": { "type": "string", "enum": ["lora", "cormorant", "manrope"] },
+        "readerFontSize": { "type": "number" },
+        "reminderPrayerEnabled": { "type": "boolean" },
+        "reminderPrayerTime": { "type": "string", "maxLength": 5 },
+        "reminderReadingEnabled": { "type": "boolean" },
+        "reminderReadingTime": { "type": "string", "maxLength": 5 },
+        "reminderGratitudeEnabled": { "type": "boolean" },
+        "reminderGratitudeTime": { "type": "string", "maxLength": 5 },
+        "aiAccessGoals": { "type": "boolean" },
+        "aiAccessGratitude": { "type": "boolean" },
+        "aiAccessDialogues": { "type": "boolean" },
+        "aiAccessPrayers": { "type": "boolean" },
+        "aiAccessTestimonies": { "type": "boolean" },
+        "aiAccessBooks": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "theme", "createdAt", "updatedAt"]
+    },
+    "SpiritualGoal": {
+      "title": "Spiritual Goal",
+      "description": "A personal spiritual growth objective with target progress and optional reminder.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["bible", "prayer", "theme", "books", "character", "teaching"] },
+        "description": { "type": "string", "maxLength": 1000 },
+        "targetValue": { "type": "number" },
+        "currentValue": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "deadline": { "type": "string", "maxLength": 10 },
+        "reminderTime": { "type": "string", "maxLength": 5 },
+        "status": { "type": "string", "enum": ["active", "completed", "paused"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "targetValue", "currentValue", "status", "createdAt", "updatedAt"]
+    },
+    "GratitudeEntry": {
+      "title": "Gratitude Entry",
+      "description": "Daily gratitude reflection record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "thanks": { "type": "string", "maxLength": 2000 },
+        "blessings": { "type": "string", "maxLength": 2000 },
+        "positiveEvents": { "type": "string", "maxLength": 2000 },
+        "answeredPrayers": { "type": "string", "maxLength": 2000 },
+        "lessonsLearned": { "type": "string", "maxLength": 2000 },
+        "personalNote": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "date", "thanks", "createdAt", "updatedAt"]
+    },
+    "TwoWayDialogue": {
+      "title": "Two-Way Dialogue",
+      "description": "Structured two-part spiritual journaling record.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 10 },
+        "scriptureRef": { "type": "string", "maxLength": 160 },
+        "prayerPart": { "type": "string", "maxLength": 5000 },
+        "worries": { "type": "string", "maxLength": 3000 },
+        "impressions": { "type": "string", "maxLength": 3000 },
+        "understanding": { "type": "string", "maxLength": 5000 },
+        "principles": { "type": "string", "maxLength": 3000 },
+        "actions": { "type": "string", "maxLength": 3000 },
+        "deeperQuestions": { "type": "string", "maxLength": 3000 },
+        "aiReflection": { "type": "string", "maxLength": 6000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "date", "prayerPart", "createdAt", "updatedAt"]
+    },
+    "PrayerRequest": {
+      "title": "Prayer Request",
+      "description": "Personal prayer request with priority, category, reminder, and answer tracking.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "status": { "type": "string", "enum": ["active", "waiting", "answered"] },
+        "reminderDate": { "type": "string", "maxLength": 10 },
+        "answeredDate": { "type": "string", "maxLength": 10 },
+        "testimonyId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "priority", "status", "createdAt", "updatedAt"]
+    },
+    "Testimony": {
+      "title": "Testimony",
+      "description": "Personal faith testimony or answered prayer story.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 60 },
+        "date": { "type": "string", "maxLength": 10 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "scriptureRef": { "type": "string", "maxLength": 160 },
+        "prayerId": { "type": "string", "maxLength": 128 },
+        "attachmentName": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "date", "content", "createdAt", "updatedAt"]
+    },
+    "BookMetadata": {
+      "title": "Book Metadata",
+      "description": "Metadata and reading position for an imported EPUB book (file binary stored locally in IndexedDB).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "author": { "type": "string", "maxLength": 160 },
+        "theme": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "maxLength": 80 },
+        "chapterCount": { "type": "number" },
+        "lastChapterIndex": { "type": "number" },
+        "lastScrollRatio": { "type": "number" },
+        "progressPercent": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "author", "chapterCount", "lastChapterIndex", "progressPercent", "createdAt", "updatedAt"]
+    },
+    "BookAnnotation": {
+      "title": "Book Annotation",
+      "description": "Bookmark, highlight, or note linked to a chapter in an EPUB book.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["bookmark", "highlight", "note"] },
+        "chapterIndex": { "type": "number" },
+        "chapterTitle": { "type": "string", "maxLength": 200 },
+        "quote": { "type": "string", "maxLength": 2000 },
+        "note": { "type": "string", "maxLength": 3000 },
+        "color": { "type": "string", "enum": ["amber", "sage", "slate"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "type", "chapterIndex", "chapterTitle", "createdAt"]
+    },
+    "BookAnalysis": {
+      "title": "Book Analysis",
+      "description": "Saved AI study analysis distinguishing author ideas, Bible references, and AI insights.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["global", "chapter", "themes", "concepts", "scriptures", "questions", "practical", "study_plan", "comparison"] },
+        "chapterIndex": { "type": "number" },
+        "chapterTitle": { "type": "string", "maxLength": 200 },
+        "authorIdeas": { "type": "string", "maxLength": 8000 },
+        "bibleReferences": { "type": "string", "maxLength": 5000 },
+        "aiInsights": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "authorIdeas", "bibleReferences", "aiInsights", "createdAt"]
+    },
+    "AiConversation": {
+      "title": "AI Conversation",
+      "description": "Contextual multi-turn AI companion conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "topic": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "createdAt", "updatedAt"]
+    },
+    "AiMessage": {
+      "title": "AI Message",
+      "description": "Single message inside an AI conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "sharedSources": { "type": "array", "description": "Explicitly authorized source labels (max 8)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "content", "createdAt"]
+    },
+    "BibleVersionMeta": {
+      "title": "Bible Version Metadata",
+      "description": "Metadata and last reading position for an imported JSON Bible (full text stored locally in IndexedDB).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "language": { "type": "string", "maxLength": 20 },
+        "format": { "type": "string", "maxLength": 40 },
+        "bookCount": { "type": "number" },
+        "verseCount": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "lastBookNumber": { "type": "number" },
+        "lastChapter": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "format", "bookCount", "verseCount", "createdAt", "updatedAt"]
+    },
+    "BibleVerseAnnotation": {
+      "title": "Bible Verse Annotation",
+      "description": "Bookmark, highlight, or note attached to a verse or verse range.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "bibleId": { "type": "string", "maxLength": 128 },
+        "bibleName": { "type": "string", "maxLength": 120 },
+        "bookNumber": { "type": "number" },
+        "chapter": { "type": "number" },
+        "verseStart": { "type": "number" },
+        "verseEnd": { "type": "number" },
+        "refLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "textSnapshot": { "type": "string", "maxLength": 4000 },
+        "type": { "type": "string", "enum": ["bookmark", "highlight", "note"] },
+        "color": { "type": "string", "enum": ["amber", "sage", "slate"] },
+        "note": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "bibleId", "bibleName", "bookNumber", "chapter", "verseStart", "verseEnd", "refLabel", "type", "color", "createdAt"]
+    },
+    "Sermon": {
+      "title": "Sermon",
+      "description": "Structured sermon draft or finalized message for the Preaching Workshop and Pulpit Mode.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["draft", "review", "ready", "preached"] },
+        "date": { "type": "string", "maxLength": 10 },
+        "location": { "type": "string", "maxLength": 160 },
+        "series": { "type": "string", "maxLength": 120 },
+        "audience": { "type": "string", "maxLength": 120 },
+        "targetMinutes": { "type": "number" },
+        "scriptureRef": { "type": "string", "maxLength": 240 },
+        "scriptureText": { "type": "string", "maxLength": 6000 },
+        "centralIdea": { "type": "string", "maxLength": 1000 },
+        "introduction": { "type": "string", "maxLength": 6000 },
+        "development": { "type": "string", "maxLength": 16000 },
+        "illustrations": { "type": "string", "maxLength": 6000 },
+        "applications": { "type": "string", "maxLength": 6000 },
+        "conclusion": { "type": "string", "maxLength": 4000 },
+        "pulpitNotes": { "type": "string", "maxLength": 4000 },
+        "aiSuggestions": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "status", "targetMinutes", "createdAt", "updatedAt"]
+    },
+    "SermonNote": {
+      "title": "Sermon Note",
+      "description": "Categorized notes taken while listening to a sermon, linked to optional compressed local audio.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "speaker": { "type": "string", "maxLength": 120 },
+        "church": { "type": "string", "maxLength": 160 },
+        "series": { "type": "string", "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "date": { "type": "string", "maxLength": 10 },
+        "scriptureRef": { "type": "string", "maxLength": 200 },
+        "tags": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 16000 },
+        "aiSummary": { "type": "string", "maxLength": 6000 },
+        "hasAudio": { "type": "boolean" },
+        "audioDurationSec": { "type": "number" },
+        "audioSizeBytes": { "type": "number" },
+        "audioMimeType": { "type": "string", "maxLength": 80 },
+        "markers": { "type": "array", "description": "Timestamped markers (max 30)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "date", "hasAudio", "audioDurationSec", "audioSizeBytes", "createdAt", "updatedAt"]
+    },
+    "MeditationSession": {
+      "title": "Meditation Session",
+      "description": "Saved deep meditation configuration with optional voice recording metadata stored locally in IndexedDB.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "scriptureRef": { "type": "string", "maxLength": 200 },
+        "scriptureText": { "type": "string", "maxLength": 4000 },
+        "intention": { "type": "string", "maxLength": 1000 },
+        "durationMin": { "type": "number" },
+        "bgTrack": { "type": "string", "enum": ["none", "rain", "forest", "pad", "ocean", "custom"] },
+        "customAudioName": { "type": "string", "maxLength": 160 },
+        "loopMode": { "type": "string", "maxLength": 20 },
+        "pauseBetweenSec": { "type": "number" },
+        "hasVoice": { "type": "boolean" },
+        "voiceDurationSec": { "type": "number" },
+        "voiceSizeBytes": { "type": "number" },
+        "voiceMimeType": { "type": "string", "maxLength": 80 },
+        "aiGuide": { "type": "string", "maxLength": 5000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "durationMin", "bgTrack", "loopMode", "pauseBetweenSec", "hasVoice", "voiceDurationSec", "voiceSizeBytes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User preferences, reminders, and AI data privacy controls (strictly private to owner)."
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/SpiritualGoal" },
+      "description": "Personal spiritual goals owned by userId."
+    },
+    "/users/{userId}/gratitude/{entryId}": {
+      "schema": { "$ref": "#/entities/GratitudeEntry" },
+      "description": "Daily gratitude entries owned by userId."
+    },
+    "/users/{userId}/dialogues/{dialogueId}": {
+      "schema": { "$ref": "#/entities/TwoWayDialogue" },
+      "description": "Two-way journaling reflections owned by userId."
+    },
+    "/users/{userId}/prayers/{prayerId}": {
+      "schema": { "$ref": "#/entities/PrayerRequest" },
+      "description": "Prayer requests owned by userId."
+    },
+    "/users/{userId}/testimonies/{testimonyId}": {
+      "schema": { "$ref": "#/entities/Testimony" },
+      "description": "Personal faith testimonies owned by userId."
+    },
+    "/users/{userId}/books/{bookId}": {
+      "schema": { "$ref": "#/entities/BookMetadata" },
+      "description": "EPUB book metadata and reading progress owned by userId."
+    },
+    "/users/{userId}/books/{bookId}/annotations/{annotationId}": {
+      "schema": { "$ref": "#/entities/BookAnnotation" },
+      "description": "Bookmarks, highlights, and notes for an EPUB book owned by userId."
+    },
+    "/users/{userId}/books/{bookId}/analyses/{analysisId}": {
+      "schema": { "$ref": "#/entities/BookAnalysis" },
+      "description": "Saved AI analyses for an EPUB book owned by userId."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/AiConversation" },
+      "description": "AI companion conversation threads owned by userId."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AiMessage" },
+      "description": "Messages inside an AI companion conversation owned by userId."
+    },
+    "/users/{userId}/bibles/{bibleId}": {
+      "schema": { "$ref": "#/entities/BibleVersionMeta" },
+      "description": "Metadata for imported JSON Bible versions owned by userId."
+    },
+    "/users/{userId}/bibleNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/BibleVerseAnnotation" },
+      "description": "Verse-level highlights, bookmarks, and notes owned by userId."
+    },
+    "/users/{userId}/sermons/{sermonId}": {
+      "schema": { "$ref": "#/entities/Sermon" },
+      "description": "Sermons created in the Preaching Workshop owned by userId."
+    },
+    "/users/{userId}/sermonNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/SermonNote" },
+      "description": "Categorized sermon listening notes with local compressed audio metadata owned by userId."
+    },
+    "/users/{userId}/meditations/{meditationId}": {
+      "schema": { "$ref": "#/entities/MeditationSession" },
+      "description": "Saved deep meditation sessions owned by userId."
+    }
+  }
+}

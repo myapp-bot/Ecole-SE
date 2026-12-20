@@ -1,0 +1,777 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function optStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function optBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function optNum(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is int || data[key] is float) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'theme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'theme',
+          'readerTheme', 'readerFont', 'readerFontSize',
+          'reminderPrayerEnabled', 'reminderPrayerTime',
+          'reminderReadingEnabled', 'reminderReadingTime',
+          'reminderGratitudeEnabled', 'reminderGratitudeTime',
+          'aiAccessGoals', 'aiAccessGratitude', 'aiAccessDialogues',
+          'aiAccessPrayers', 'aiAccessTestimonies', 'aiAccessBooks',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.theme in ['light', 'dark']
+        && (!('readerTheme' in data) || data.readerTheme in ['alabaster', 'sepia', 'night'])
+        && (!('readerFont' in data) || data.readerFont in ['lora', 'cormorant', 'manrope'])
+        && optNum(data, 'readerFontSize', 12, 32)
+        && optBool(data, 'reminderPrayerEnabled')
+        && optStr(data, 'reminderPrayerTime', 5)
+        && optBool(data, 'reminderReadingEnabled')
+        && optStr(data, 'reminderReadingTime', 5)
+        && optBool(data, 'reminderGratitudeEnabled')
+        && optStr(data, 'reminderGratitudeTime', 5)
+        && optBool(data, 'aiAccessGoals')
+        && optBool(data, 'aiAccessGratitude')
+        && optBool(data, 'aiAccessDialogues')
+        && optBool(data, 'aiAccessPrayers')
+        && optBool(data, 'aiAccessTestimonies')
+        && optBool(data, 'aiAccessBooks')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGoal(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'targetValue', 'currentValue', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'description',
+          'targetValue', 'currentValue', 'unit', 'deadline',
+          'reminderTime', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category in ['bible', 'prayer', 'theme', 'books', 'character', 'teaching']
+        && optStr(data, 'description', 1000)
+        && (data.targetValue is int || data.targetValue is float) && data.targetValue >= 1 && data.targetValue <= 10000
+        && (data.currentValue is int || data.currentValue is float) && data.currentValue >= 0 && data.currentValue <= 10000
+        && optStr(data, 'unit', 40)
+        && optStr(data, 'deadline', 10)
+        && optStr(data, 'reminderTime', 5)
+        && data.status in ['active', 'completed', 'paused']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGratitude(data, userId) {
+      return data.keys().hasAll(['ownerId', 'date', 'thanks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'date', 'thanks', 'blessings',
+          'positiveEvents', 'answeredPrayers', 'lessonsLearned',
+          'personalNote', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.thanks is string && data.thanks.size() >= 1 && data.thanks.size() <= 2000
+        && optStr(data, 'blessings', 2000)
+        && optStr(data, 'positiveEvents', 2000)
+        && optStr(data, 'answeredPrayers', 2000)
+        && optStr(data, 'lessonsLearned', 2000)
+        && optStr(data, 'personalNote', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDialogue(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'date', 'prayerPart', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'date', 'scriptureRef',
+          'prayerPart', 'worries', 'impressions',
+          'understanding', 'principles', 'actions',
+          'deeperQuestions', 'aiReflection', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && optStr(data, 'scriptureRef', 160)
+        && data.prayerPart is string && data.prayerPart.size() >= 1 && data.prayerPart.size() <= 5000
+        && optStr(data, 'worries', 3000)
+        && optStr(data, 'impressions', 3000)
+        && optStr(data, 'understanding', 5000)
+        && optStr(data, 'principles', 3000)
+        && optStr(data, 'actions', 3000)
+        && optStr(data, 'deeperQuestions', 3000)
+        && optStr(data, 'aiReflection', 6000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrayer(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'priority', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'description',
+          'priority', 'status', 'reminderDate', 'answeredDate',
+          'testimonyId', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && optStr(data, 'description', 3000)
+        && data.priority in ['high', 'medium', 'low']
+        && data.status in ['active', 'waiting', 'answered']
+        && optStr(data, 'reminderDate', 10)
+        && optStr(data, 'answeredDate', 10)
+        && optStr(data, 'testimonyId', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTestimony(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'date', 'content', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'category', 'date', 'content',
+          'scriptureRef', 'prayerId', 'attachmentName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 8000
+        && optStr(data, 'scriptureRef', 160)
+        && optStr(data, 'prayerId', 128)
+        && optStr(data, 'attachmentName', 160)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBook(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'author', 'chapterCount', 'lastChapterIndex', 'progressPercent', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'author', 'theme', 'category',
+          'chapterCount', 'lastChapterIndex', 'lastScrollRatio',
+          'progressPercent', 'isFavorite', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 160
+        && optStr(data, 'theme', 80)
+        && optStr(data, 'category', 80)
+        && (data.chapterCount is int || data.chapterCount is float) && data.chapterCount >= 1 && data.chapterCount <= 2000
+        && (data.lastChapterIndex is int || data.lastChapterIndex is float) && data.lastChapterIndex >= 0 && data.lastChapterIndex <= 2000
+        && optNum(data, 'lastScrollRatio', 0, 1)
+        && (data.progressPercent is int || data.progressPercent is float) && data.progressPercent >= 0 && data.progressPercent <= 100
+        && optBool(data, 'isFavorite')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAnnotation(data, userId) {
+      return data.keys().hasAll(['ownerId', 'type', 'chapterIndex', 'chapterTitle', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'type', 'chapterIndex', 'chapterTitle',
+          'quote', 'note', 'color', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.type in ['bookmark', 'highlight', 'note']
+        && (data.chapterIndex is int || data.chapterIndex is float) && data.chapterIndex >= 0 && data.chapterIndex <= 2000
+        && data.chapterTitle is string && data.chapterTitle.size() >= 1 && data.chapterTitle.size() <= 200
+        && optStr(data, 'quote', 2000)
+        && optStr(data, 'note', 3000)
+        && (!('color' in data) || data.color in ['amber', 'sage', 'slate'])
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAnalysis(data, userId) {
+      return data.keys().hasAll(['ownerId', 'kind', 'authorIdeas', 'bibleReferences', 'aiInsights', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'kind', 'chapterIndex', 'chapterTitle',
+          'authorIdeas', 'bibleReferences', 'aiInsights', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.kind in ['global', 'chapter', 'themes', 'concepts', 'scriptures', 'questions', 'practical', 'study_plan', 'comparison']
+        && optNum(data, 'chapterIndex', 0, 2000)
+        && optStr(data, 'chapterTitle', 200)
+        && data.authorIdeas is string && data.authorIdeas.size() <= 8000
+        && data.bibleReferences is string && data.bibleReferences.size() <= 5000
+        && data.aiInsights is string && data.aiInsights.size() <= 8000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'title', 'topic', 'createdAt', 'updatedAt'])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && optStr(data, 'topic', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, userId) {
+      return data.keys().hasAll(['ownerId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'role', 'content', 'sharedSources', 'createdAt'])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 16000
+        && (!('sharedSources' in data) || (
+          data.sharedSources is list
+          && data.sharedSources.size() <= 8
+          && (data.sharedSources.size() == 0 || (data.sharedSources[0] is string && data.sharedSources[0].size() <= 40))
+        ))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBibleMeta(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'format', 'bookCount', 'verseCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'description', 'language', 'format',
+          'bookCount', 'verseCount', 'isFavorite', 'lastBookNumber', 'lastChapter',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && optStr(data, 'description', 400)
+        && optStr(data, 'language', 20)
+        && data.format is string && data.format.size() >= 1 && data.format.size() <= 40
+        && (data.bookCount is int || data.bookCount is float) && data.bookCount >= 1 && data.bookCount <= 200
+        && (data.verseCount is int || data.verseCount is float) && data.verseCount >= 1 && data.verseCount <= 60000
+        && optBool(data, 'isFavorite')
+        && optNum(data, 'lastBookNumber', 1, 2000)
+        && optNum(data, 'lastChapter', 1, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBibleNote(data, userId) {
+      return data.keys().hasAll(['ownerId', 'bibleId', 'bibleName', 'bookNumber', 'chapter', 'verseStart', 'verseEnd', 'refLabel', 'type', 'color', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'bibleId', 'bibleName', 'bookNumber', 'chapter',
+          'verseStart', 'verseEnd', 'refLabel', 'textSnapshot',
+          'type', 'color', 'note', 'createdAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.bibleId is string && data.bibleId.size() >= 1 && data.bibleId.size() <= 128
+        && data.bibleName is string && data.bibleName.size() >= 1 && data.bibleName.size() <= 120
+        && (data.bookNumber is int || data.bookNumber is float) && data.bookNumber >= 1 && data.bookNumber <= 2000
+        && (data.chapter is int || data.chapter is float) && data.chapter >= 1 && data.chapter <= 200
+        && (data.verseStart is int || data.verseStart is float) && data.verseStart >= 1 && data.verseStart <= 250
+        && (data.verseEnd is int || data.verseEnd is float) && data.verseEnd >= 1 && data.verseEnd <= 250
+        && data.refLabel is string && data.refLabel.size() >= 1 && data.refLabel.size() <= 160
+        && optStr(data, 'textSnapshot', 4000)
+        && data.type in ['bookmark', 'highlight', 'note']
+        && data.color in ['amber', 'sage', 'slate']
+        && optStr(data, 'note', 3000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSermon(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'status', 'targetMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'status', 'date', 'location', 'series', 'audience',
+          'targetMinutes', 'scriptureRef', 'scriptureText', 'centralIdea',
+          'introduction', 'development', 'illustrations', 'applications',
+          'conclusion', 'pulpitNotes', 'aiSuggestions', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.status in ['draft', 'review', 'ready', 'preached']
+        && optStr(data, 'date', 10)
+        && optStr(data, 'location', 160)
+        && optStr(data, 'series', 120)
+        && optStr(data, 'audience', 120)
+        && (data.targetMinutes is int || data.targetMinutes is float) && data.targetMinutes >= 1 && data.targetMinutes <= 240
+        && optStr(data, 'scriptureRef', 240)
+        && optStr(data, 'scriptureText', 6000)
+        && optStr(data, 'centralIdea', 1000)
+        && optStr(data, 'introduction', 6000)
+        && optStr(data, 'development', 16000)
+        && optStr(data, 'illustrations', 6000)
+        && optStr(data, 'applications', 6000)
+        && optStr(data, 'conclusion', 4000)
+        && optStr(data, 'pulpitNotes', 4000)
+        && optStr(data, 'aiSuggestions', 8000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSermonNote(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'date', 'hasAudio', 'audioDurationSec', 'audioSizeBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'speaker', 'church', 'series', 'category',
+          'date', 'scriptureRef', 'tags', 'notes', 'aiSummary',
+          'hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType',
+          'markers', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && optStr(data, 'speaker', 120)
+        && optStr(data, 'church', 160)
+        && optStr(data, 'series', 120)
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && optStr(data, 'scriptureRef', 200)
+        && optStr(data, 'tags', 240)
+        && optStr(data, 'notes', 16000)
+        && optStr(data, 'aiSummary', 6000)
+        && data.hasAudio is bool
+        && (data.audioDurationSec is int || data.audioDurationSec is float) && data.audioDurationSec >= 0 && data.audioDurationSec <= 43200
+        && (data.audioSizeBytes is int || data.audioSizeBytes is float) && data.audioSizeBytes >= 0 && data.audioSizeBytes <= 524288000
+        && optStr(data, 'audioMimeType', 80)
+        && (!('markers' in data) || (
+          data.markers is list
+          && data.markers.size() <= 30
+          && (data.markers.size() == 0 || (data.markers[0] is string && data.markers[0].size() <= 160))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMeditation(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'durationMin', 'bgTrack', 'loopMode', 'pauseBetweenSec', 'hasVoice', 'voiceDurationSec', 'voiceSizeBytes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'scriptureRef', 'scriptureText', 'intention',
+          'durationMin', 'bgTrack', 'customAudioName', 'loopMode',
+          'pauseBetweenSec', 'hasVoice', 'voiceDurationSec', 'voiceSizeBytes',
+          'voiceMimeType', 'aiGuide', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && optStr(data, 'scriptureRef', 200)
+        && optStr(data, 'scriptureText', 4000)
+        && optStr(data, 'intention', 1000)
+        && (data.durationMin is int || data.durationMin is float) && data.durationMin >= 1 && data.durationMin <= 180
+        && data.bgTrack in ['none', 'rain', 'forest', 'pad', 'ocean', 'custom']
+        && optStr(data, 'customAudioName', 160)
+        && data.loopMode is string && data.loopMode.size() >= 1 && data.loopMode.size() <= 20
+        && (data.pauseBetweenSec is int || data.pauseBetweenSec is float) && data.pauseBetweenSec >= 0 && data.pauseBetweenSec <= 120
+        && data.hasVoice is bool
+        && (data.voiceDurationSec is int || data.voiceDurationSec is float) && data.voiceDurationSec >= 0 && data.voiceDurationSec <= 14400
+        && (data.voiceSizeBytes is int || data.voiceSizeBytes is float) && data.voiceSizeBytes >= 0 && data.voiceSizeBytes <= 209715200
+        && optStr(data, 'voiceMimeType', 80)
+        && optStr(data, 'aiGuide', 5000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // User profile & private settings (strictly owner-only, no listing)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidUserProfile(incoming(), userId)
+        && isValidId(userId)
+        && isOwner(userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'theme', 'readerTheme', 'readerFont', 'readerFontSize',
+          'reminderPrayerEnabled', 'reminderPrayerTime',
+          'reminderReadingEnabled', 'reminderReadingTime',
+          'reminderGratitudeEnabled', 'reminderGratitudeTime',
+          'aiAccessGoals', 'aiAccessGratitude', 'aiAccessDialogues',
+          'aiAccessPrayers', 'aiAccessTestimonies', 'aiAccessBooks',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // Spiritual Goals
+      match /goals/{goalId} {
+        allow get: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(goalId)
+          && isOwner(userId)
+          && isValidGoal(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidGoal(incoming(), userId)
+          && isValidId(userId) && isValidId(goalId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['currentValue', 'status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'description', 'targetValue', 'currentValue',
+              'unit', 'deadline', 'reminderTime', 'status', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(goalId) && isOwner(userId);
+      }
+
+      // Gratitude Journal
+      match /gratitude/{entryId} {
+        allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(entryId)
+          && isOwner(userId)
+          && isValidGratitude(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidGratitude(incoming(), userId)
+          && isValidId(userId) && isValidId(entryId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'thanks', 'blessings', 'positiveEvents',
+            'answeredPrayers', 'lessonsLearned', 'personalNote', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      }
+
+      // Two-Way Journaling
+      match /dialogues/{dialogueId} {
+        allow get: if isValidId(userId) && isValidId(dialogueId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(dialogueId)
+          && isOwner(userId)
+          && isValidDialogue(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidDialogue(incoming(), userId)
+          && isValidId(userId) && isValidId(dialogueId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['aiReflection', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'date', 'scriptureRef', 'prayerPart', 'worries', 'impressions',
+              'understanding', 'principles', 'actions', 'deeperQuestions', 'aiReflection', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(dialogueId) && isOwner(userId);
+      }
+
+      // Prayer Journal
+      match /prayers/{prayerId} {
+        allow get: if isValidId(userId) && isValidId(prayerId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(prayerId)
+          && isOwner(userId)
+          && isValidPrayer(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidPrayer(incoming(), userId)
+          && isValidId(userId) && isValidId(prayerId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Link a testimony after answered prayer
+            (incoming().diff(existing()).affectedKeys().hasOnly(['testimonyId', 'status', 'answeredDate', 'updatedAt'])) ||
+            // Edit prayer request details (while not locked as answered, or reopening explicitly)
+            (existing().status != 'answered' && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'description', 'priority', 'status',
+              'reminderDate', 'answeredDate', 'testimonyId', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(prayerId) && isOwner(userId);
+      }
+
+      // Testimonies Journal
+      match /testimonies/{testimonyId} {
+        allow get: if isValidId(userId) && isValidId(testimonyId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(testimonyId)
+          && isOwner(userId)
+          && isValidTestimony(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidTestimony(incoming(), userId)
+          && isValidId(userId) && isValidId(testimonyId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'category', 'date', 'content', 'scriptureRef',
+            'prayerId', 'attachmentName', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(testimonyId) && isOwner(userId);
+      }
+
+      // EPUB Library Metadata
+      match /books/{bookId} {
+        allow get: if isValidId(userId) && isValidId(bookId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(bookId)
+          && isOwner(userId)
+          && isValidBook(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidBook(incoming(), userId)
+          && isValidId(userId) && isValidId(bookId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['lastChapterIndex', 'lastScrollRatio', 'progressPercent', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['title', 'author', 'theme', 'category', 'isFavorite', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(bookId) && isOwner(userId);
+
+        // Book Annotations (Master Gate verifies parent book exists & belongs to owner)
+        match /annotations/{annotationId} {
+          allow get: if isValidId(userId) && isValidId(bookId) && isValidId(annotationId)
+            && isOwner(userId)
+            && get(/databases/$(database)/documents/users/$(userId)/books/$(bookId)).data.ownerId == request.auth.uid;
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(bookId) && isValidId(annotationId)
+            && isOwner(userId)
+            && isValidAnnotation(incoming(), userId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId))
+            && get(/databases/$(database)/documents/users/$(userId)/books/$(bookId)).data.ownerId == request.auth.uid;
+          allow update: if isValidAnnotation(incoming(), userId)
+            && isValidId(userId) && isValidId(bookId) && isValidId(annotationId)
+            && isOwner(userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'color', 'quote']);
+          allow delete: if isValidId(userId) && isValidId(bookId) && isValidId(annotationId) && isOwner(userId);
+        }
+
+        // Book AI Analyses (Master Gate verifies parent book exists & belongs to owner)
+        match /analyses/{analysisId} {
+          allow get: if isValidId(userId) && isValidId(bookId) && isValidId(analysisId)
+            && isOwner(userId)
+            && get(/databases/$(database)/documents/users/$(userId)/books/$(bookId)).data.ownerId == request.auth.uid;
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(bookId) && isValidId(analysisId)
+            && isOwner(userId)
+            && isValidAnalysis(incoming(), userId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/books/$(bookId))
+            && get(/databases/$(database)/documents/users/$(userId)/books/$(bookId)).data.ownerId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(bookId) && isValidId(analysisId) && isOwner(userId);
+        }
+      }
+
+      // AI Companion Conversations
+      match /conversations/{conversationId} {
+        allow get: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(conversationId)
+          && isOwner(userId)
+          && isValidConversation(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidConversation(incoming(), userId)
+          && isValidId(userId) && isValidId(conversationId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'topic', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+
+        // Messages inside conversation
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(conversationId) && isValidId(messageId)
+            && isOwner(userId)
+            && get(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId)).data.ownerId == request.auth.uid;
+          allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+          allow create: if isValidId(userId) && isValidId(conversationId) && isValidId(messageId)
+            && isOwner(userId)
+            && isValidMessage(incoming(), userId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId))
+            && get(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId)).data.ownerId == request.auth.uid;
+          allow update: if false;
+          allow delete: if isValidId(userId) && isValidId(conversationId) && isValidId(messageId) && isOwner(userId);
+        }
+      }
+
+      // Imported JSON Bibles metadata
+      match /bibles/{bibleId} {
+        allow get: if isValidId(userId) && isValidId(bibleId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(bibleId)
+          && isOwner(userId)
+          && isValidBibleMeta(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidBibleMeta(incoming(), userId)
+          && isValidId(userId) && isValidId(bibleId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['lastBookNumber', 'lastChapter', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'isFavorite', 'updatedAt']))
+          );
+        allow delete: if isValidId(userId) && isValidId(bibleId) && isOwner(userId);
+      }
+
+      // Bible verse annotations (bookmarks, highlights, notes)
+      match /bibleNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && isValidBibleNote(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isValidBibleNote(incoming(), userId)
+          && isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['color', 'note', 'type']);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+
+      // Preaching Workshop Sermons
+      match /sermons/{sermonId} {
+        allow get: if isValidId(userId) && isValidId(sermonId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(sermonId)
+          && isOwner(userId)
+          && isValidSermon(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidSermon(incoming(), userId)
+          && isValidId(userId) && isValidId(sermonId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['aiSuggestions', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'status', 'date', 'location', 'series', 'audience',
+              'targetMinutes', 'scriptureRef', 'scriptureText', 'centralIdea',
+              'introduction', 'development', 'illustrations', 'applications',
+              'conclusion', 'pulpitNotes', 'aiSuggestions', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(sermonId) && isOwner(userId);
+      }
+
+      // Sermon Listening Notes + Compressed Audio Metadata
+      match /sermonNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && isValidSermonNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidSermonNote(incoming(), userId)
+          && isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['aiSummary', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType', 'markers', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'speaker', 'church', 'series', 'category', 'date',
+              'scriptureRef', 'tags', 'notes', 'aiSummary',
+              'hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType',
+              'markers', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+      }
+
+      // Deep Meditation Sessions
+      match /meditations/{meditationId} {
+        allow get: if isValidId(userId) && isValidId(meditationId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(meditationId)
+          && isOwner(userId)
+          && isValidMeditation(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidMeditation(incoming(), userId)
+          && isValidId(userId) && isValidId(meditationId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['aiGuide', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'scriptureRef', 'scriptureText', 'intention',
+              'durationMin', 'bgTrack', 'customAudioName', 'loopMode',
+              'pauseBetweenSec', 'hasVoice', 'voiceDurationSec', 'voiceSizeBytes',
+              'voiceMimeType', 'aiGuide', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(meditationId) && isOwner(userId);
+      }
+    }
+  }
+}

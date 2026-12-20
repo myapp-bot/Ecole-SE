@@ -1,0 +1,125 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Cormorant Garamond", Georgia, Cambria, serif;
+  --font-reading: "Lora", Georgia, serif;
+  --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-serif);
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid #1E3A5F;
+    outline-offset: 2px;
+  }
+
+  .dark :focus-visible {
+    outline-color: #7EA6D8;
+  }
+}
+
+.reading-prose {
+  font-family: var(--font-reading);
+  line-height: 1.85;
+}
+
+.reading-prose p {
+  margin-bottom: 1.25em;
+}
+
+.reading-prose h1,
+.reading-prose h2,
+.reading-prose h3,
+.reading-prose h4 {
+  font-family: var(--font-serif);
+  margin-top: 1.6em;
+  margin-bottom: 0.7em;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.reading-prose h1 { font-size: 1.75em; }
+.reading-prose h2 { font-size: 1.4em; }
+.reading-prose h3 { font-size: 1.18em; }
+
+.reading-prose blockquote {
+  margin: 1.5em 0;
+  padding: 1em 1.5em;
+  border-top: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 18%, transparent);
+  font-style: italic;
+}
+
+.reading-prose ul,
+.reading-prose ol {
+  margin: 1em 0;
+  padding-left: 1.5em;
+}
+
+.reading-prose li {
+  margin-bottom: 0.4em;
+}
+
+.reading-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 1.25em auto;
+  display: block;
+}
+
+.reading-prose a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.reading-prose mark.user-highlight-amber {
+  background-color: rgba(217, 179, 95, 0.35);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.reading-prose mark.user-highlight-sage {
+  background-color: rgba(114, 163, 128, 0.32);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.reading-prose mark.user-highlight-slate {
+  background-color: rgba(126, 166, 216, 0.32);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+.epub-search-hit {
+  background-color: rgba(196, 165, 110, 0.4);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* Gentle motion under 200ms respecting reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
