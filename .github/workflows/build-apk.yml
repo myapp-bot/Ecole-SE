@@ -1,4 +1,4 @@
-name: Build Android APK (TWA)
+name: Build Android APK (Capacitor & Gradle)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-apk:
-    name: Build PWA & Android APK
+    name: Build PWA & Android APK via Capacitor
     runs-on: ubuntu-latest
 
     steps:
@@ -41,28 +41,23 @@ jobs:
           build-tools: '34.0.0'
           force-sdk-install: true
 
-      - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
-
-      - name: Generate signing keystore for CI
+      - name: Add Capacitor Android Platform & Sync
         run: |
-          keytool -genkey -v -keystore android.keystore -alias android -keyalg RSA -keysize 2048 -validity 10000 -storepass password123 -keypass password123 -dname "CN=École du Saint-Esprit, OU=App, O=Org, L=Paris, C=FR" || true
+          npx cap add android || true
+          npx cap sync android
 
-      - name: Initialize and build Android TWA APK non-interactively
+      - name: Build Android APK with Gradle
         run: |
-          # Feed keystore passwords automatically to bubblewrap init/build prompts
-          printf "password123\npassword123\n" | bubblewrap init --manifest=./twa-manifest.json --directory=./android || true
-          printf "password123\npassword123\n" | bubblewrap build --directory=./android || true
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Find generated APK or AAB
+      - name: Find generated APK
         id: find-apk
         run: |
-          find . -name "*.apk" -o -name "*.aab"
-          APK_PATH=$(find . -name "app-release-signed.apk" -o -name "app-release.apk" -o -name "app-debug.apk" | head -n 1)
-          if [ -z "$APK_PATH" ]; then
-            APK_PATH=$(find . -name "*.apk" | head -n 1)
-          fi
+          APK_PATH=$(find android -name "app-debug.apk" -o -name "*.apk" | head -n 1)
           echo "apk_path=$APK_PATH" >> $GITHUB_OUTPUT
+          echo "Found APK at: $APK_PATH"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
