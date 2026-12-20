@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import { AuthScreen } from './views/AuthScreen';
 import { DashboardView } from './views/DashboardView';
@@ -277,6 +279,7 @@ function AppShell() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -295,6 +298,8 @@ function AppShell() {
             </button>
           </div>
         </header>
+
+        <OfflineIndicator />
 
         <main className="flex-1 w-full max-w-[1240px] mx-auto px-4 sm:px-8 pt-6 pb-20 lg:pb-8">
           {loadingData && section === 'dashboard' ? (

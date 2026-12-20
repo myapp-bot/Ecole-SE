@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bell, Download, LogOut, Moon, Sun } from 'lucide-react';
 import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
+import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { ReaderFont, ReaderTheme, UserProfile } from '../lib/types';
 
@@ -290,6 +291,14 @@ export function SettingsView() {
             </label>
           ))}
         </div>
+      </section>
+
+      {/* Mobile App & PWA Install */}
+      <section className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4">
+        <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
+          Application mobile & hors ligne
+        </h2>
+        <PWAInstallButton variant="card" />
       </section>
 
       {/* Data Export & Sign Out */}

@@ -1,0 +1,43 @@
+{
+  "packageId": "com.ecoledusaintesprit.app",
+  "host": "ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app",
+  "name": "École du Saint-Esprit",
+  "launcherName": "Saint-Esprit",
+  "display": "standalone",
+  "themeColor": "#1E3A5F",
+  "themeColorDark": "#111316",
+  "navigationColor": "#FBF9F5",
+  "navigationColorDark": "#111316",
+  "navigationDividerColor": "#E4DFD6",
+  "navigationDividerColorDark": "#2A2F38",
+  "backgroundColor": "#FBF9F5",
+  "enableNotifications": true,
+  "startUrl": "/",
+  "iconUrl": "https://ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app/pwa-512x512.png",
+  "maskableIconUrl": "https://ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app/pwa-maskable-512x512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "./android.keystore",
+    "alias": "android"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://ais-pre-li3yzstdorz6fimfusx5dg-494994307741.europe-west2.run.app/",
+  "minSdkVersion": 21,
+  "orientation": "portrait-primary",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "appVersion": "1.0.0"
+}
