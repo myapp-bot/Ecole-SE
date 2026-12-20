@@ -44,10 +44,15 @@ jobs:
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
 
-      - name: Initialize and build Android TWA APK
+      - name: Generate signing keystore for CI
         run: |
-          bubblewrap init --manifest=./twa-manifest.json --directory=./android || true
-          bubblewrap build --directory=./android || true
+          keytool -genkey -v -keystore android.keystore -alias android -keyalg RSA -keysize 2048 -validity 10000 -storepass password123 -keypass password123 -dname "CN=École du Saint-Esprit, OU=App, O=Org, L=Paris, C=FR" || true
+
+      - name: Initialize and build Android TWA APK non-interactively
+        run: |
+          # Feed keystore passwords automatically to bubblewrap init/build prompts
+          printf "password123\npassword123\n" | bubblewrap init --manifest=./twa-manifest.json --directory=./android || true
+          printf "password123\npassword123\n" | bubblewrap build --directory=./android || true
 
       - name: Find generated APK or AAB
         id: find-apk
