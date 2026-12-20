@@ -27,7 +27,7 @@ jobs:
           java-version: '17'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --legacy-peer-deps
 
       - name: Build web application
         run: npm run build
@@ -42,10 +42,7 @@ jobs:
 
       - name: Initialize and build Android TWA APK
         run: |
-          # Initialize Android project non-interactively from twa-manifest.json
           bubblewrap init --manifest=./twa-manifest.json --directory=./android || true
-          
-          # Build the APK (release or debug)
           bubblewrap build --directory=./android || true
 
       - name: Find generated APK or AAB
