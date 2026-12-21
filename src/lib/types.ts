@@ -47,7 +47,10 @@ export type BookAnalysisKind =
   | 'questions'
   | 'practical'
   | 'study_plan'
-  | 'comparison';
+  | 'comparison'
+  | 'infographic'
+  | 'mindmap'
+  | 'quiz';
 
 export interface CloudflareLicenseState {
   active: boolean;

@@ -81,6 +81,9 @@ export const ANALYSIS_KIND_LABELS: Record<BookAnalysisKind, string> = {
   practical: 'Leçons pratiques',
   study_plan: 'Plan d’étude',
   comparison: 'Comparaison',
+  infographic: 'Infographie synthétique',
+  mindmap: 'Carte mentale',
+  quiz: 'Quiz d’évaluation',
 };
 
 export const SERMON_STATUS_LABELS: Record<'draft' | 'review' | 'ready' | 'preached', string> = {

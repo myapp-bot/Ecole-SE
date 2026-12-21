@@ -58,6 +58,9 @@ const bookAnalysisSchema = z.object({
     'practical',
     'study_plan',
     'comparison',
+    'infographic',
+    'mindmap',
+    'quiz',
   ]),
   chapterTitle: z.string().max(240).optional(),
   excerpt: z.string().min(20).max(24000),
@@ -125,6 +128,9 @@ const ANALYSIS_TASK_PROMPTS: Record<z.infer<typeof bookAnalysisSchema>['kind'], 
   practical: 'Propose des leçons pratiques, concrètes et applicables dans la vie quotidienne chrétienne à partir de cet extrait.',
   study_plan: 'Élabore un plan d’étude personnel sur 5 à 7 jours (objectif quotidien, lecture/question, temps de réflexion/prière).',
   comparison: 'Compare les deux extraits fournis : points communs, nuances, tensions éventuelles et complémentarité spirituelle.',
+  infographic: 'Génère le contenu structuré pour une infographie textuelle en 3 sections clés (problématique, concept central, fruits/résultats spirituels).',
+  mindmap: 'Construis une carte mentale textuelle hiérarchisée (nœud central, branches principales et sous-branches) pour synthétiser visuellement ce passage.',
+  quiz: 'Crée un quiz biblique et analytique de 4 questions à choix multiples (avec les bonnes réponses expliquées) basé sur les concepts clés de l’ouvrage.',
 };
 
 function formatApiError(err: unknown): { status: number; message: string } {
