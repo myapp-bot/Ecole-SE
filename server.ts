@@ -105,6 +105,26 @@ const meditationGuideSchema = z.object({
   durationMin: z.number().min(3).max(120).optional(),
 });
 
+const readingPlanSchema = z.object({
+  themeLabel: z.string().min(1).max(120),
+  focusDetail: z.string().max(800).optional(),
+  durationDays: z.number().int().min(3).max(30),
+  pace: z.enum(['gentle', 'balanced', 'deep']),
+});
+
+const bibleStudySchema = z.object({
+  reference: z.string().min(1).max(160),
+  passageText: z.string().max(12000).optional(),
+  mode: z.enum(['summary', 'deep']).optional(),
+  language: z.enum(['fr', 'mg', 'en']).optional(),
+  followUpQuestion: z.string().max(1000).optional(),
+});
+
+const concordanceSchema = z.object({
+  query: z.string().min(1).max(200),
+  language: z.enum(['fr', 'mg', 'en']).optional(),
+});
+
 const SERMON_TASK_PROMPTS: Record<z.infer<typeof sermonAssistSchema>['task'], string> = {
   outline:
     'Propose un plan de prédication clair, progressif et équilibré (accroche/introduction, 3 à 4 grands points avec sous-idées et titres Markdown "## ", conclusion et appel sobre) respectant la durée cible.',
@@ -527,6 +547,290 @@ async function createApp() {
       return res.json({ guide: guide.slice(0, 8000) });
     } catch (err) {
       console.error('AI /meditation-guide error:', err);
+      const { status, message: msg } = formatApiError(err);
+      return res.status(status).json({ error: msg });
+    }
+  });
+
+  // 7. Personalized Bible Reading Plan Generator (4-step wizard)
+  app.post('/api/ai/reading-plan', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: "La clé Gemini n'est pas configurée côté serveur (GEMINI_API_KEY).",
+      });
+    }
+
+    const parsed = readingPlanSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Paramètres du plan invalides.' });
+    }
+
+    const { themeLabel, focusDetail = '', durationDays, pace } = parsed.data;
+    const paceLabel =
+      pace === 'gentle'
+        ? 'court (~5 minutes/jour, chapitres brefs ou riches en consolation)'
+        : pace === 'deep'
+          ? 'approfondi (~25-30 minutes/jour)'
+          : 'équilibré (~15 minutes/jour)';
+
+    try {
+      const prompt = [
+        `Crée un plan de lecture biblique personnalisé de ${durationDays} jours en français.`,
+        `Thème principal : ${themeLabel}.`,
+        focusDetail.trim() ? `Situation ou besoin précis : ${focusDetail.trim()}.` : '',
+        `Rythme souhaité : ${paceLabel}.`,
+        `Consignes strictes :
+- Chaque jour doit pointer vers UN livre biblique canonique réel en français (ex: Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Marc, Luc, Jean, Actes, Romains, 1 Corinthiens, Galates, Éphésiens, Philippiens, Colossiens, Hébreux, Jacques, 1 Pierre, 1 Jean) et un numéro de chapitre valide.
+- Varie les livres entre Ancien et Nouveau Testament avec une progression spirituelle cohérente (accueil, vérité, ancrage, espérance, mise en pratique).
+- Pour chaque jour, rédige un titre court et inspirant et une note de réflexion (1 à 2 phrases sobres et encourageantes, sans jamais parler au nom de Dieu).`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: MODEL,
+        input: prompt,
+        system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Titre court du plan (max 60 caractères).' },
+              description: { type: 'string', description: 'Courte description encourageante (1-2 phrases).' },
+              days: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    day: { type: 'integer' },
+                    title: { type: 'string', description: 'Titre du jour (ex: Paix dans la tempête).' },
+                    bookName: { type: 'string', description: 'Nom exact du livre biblique en français.' },
+                    chapter: { type: 'integer', description: 'Numéro de chapitre valide.' },
+                    note: { type: 'string', description: 'Piste de méditation (1-2 phrases).' },
+                  },
+                  required: ['day', 'title', 'bookName', 'chapter', 'note'],
+                },
+              },
+            },
+            required: ['name', 'description', 'days'],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
+      }
+      const data = JSON.parse(raw) as {
+        name?: string;
+        description?: string;
+        days?: Array<{ day?: number; title?: string; bookName?: string; chapter?: number; note?: string }>;
+      };
+      return res.json(data);
+    } catch (err) {
+      console.error('AI /reading-plan error:', err);
+      const { status, message: msg } = formatApiError(err);
+      return res.status(status).json({ error: msg });
+    }
+  });
+
+  // 8. Ethan Bible–style Passage Study (Summary / Deep Study / Who / Where / Themes / Follow-up Q&A)
+  app.post('/api/ai/bible-study', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: "La clé Gemini n'est pas configurée côté serveur (GEMINI_API_KEY).",
+      });
+    }
+
+    const parsed = bibleStudySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Paramètres d’étude biblique invalides.' });
+    }
+
+    const {
+      reference,
+      passageText = '',
+      mode = 'summary',
+      language = 'fr',
+      followUpQuestion = '',
+    } = parsed.data;
+    const isEn = language === 'en';
+    const isMg = language === 'mg';
+
+    try {
+      if (followUpQuestion.trim()) {
+        const qaPrompt = [
+          isEn
+            ? `The user is studying the Bible passage "${reference}" and asks a follow-up question. Reply warmly, faithfully to Scripture, clearly, concisely (3–6 sentences or short bullet points), in English.`
+            : isMg
+              ? `Mandalina ny andalan-teny "${reference}" ao amin'ny Baiboly ny mpampiasa ary mametraka fanontaniana. Valio amin'ny fiteny Malagasy mazava, mafana ary mahatoky amin'ny Soratra Masina (fehezanteny 3 hatramin'ny 6 na teboka fohy). Aza milaza mihitsy fa miteny amin'ny anaran'Andriamanitra.`
+              : `L'utilisateur étudie le passage biblique « ${reference} » et pose une question de suivi. Réponds avec clarté, chaleur et fidélité aux Écritures en français (3 à 6 phrases ou puces courtes), sans jamais prétendre parler au nom de Dieu.`,
+          passageText.trim() ? `Texte de référence :\n"""\n${passageText.trim().slice(0, 6000)}\n"""` : '',
+          `Question : ${followUpQuestion.trim()}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const interaction = await ai.interactions.create({
+          model: MODEL,
+          input: qaPrompt,
+          system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
+          store: false,
+        });
+        const answer = interaction.output_text?.trim();
+        if (!answer) {
+          return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
+        }
+        return res.json({ answer: answer.slice(0, 4000) });
+      }
+
+      const studyPrompt = [
+        isEn
+          ? `Prepare a rich, warm, crystal-clear Bible study guide for "${reference}" in English (mode requested: ${mode}).`
+          : isMg
+            ? `Omano amin'ny fiteny Malagasy mazava, mafana ary mahatoky amin'ny Baiboly ny fandalinana ho an'ny "${reference}" (karazana: ${mode}).`
+            : `Prépare une fiche d'étude biblique riche, chaleureuse, limpide et fidèle aux Écritures pour « ${reference} » en français (mode demandé : ${mode}).`,
+        passageText.trim() ? `Texte biblique fourni :\n"""\n${passageText.trim().slice(0, 8000)}\n"""` : '',
+        isEn
+          ? `Include: a clear narrative summary (1 paragraph), an in-depth study (historical context, structure, theology, cross-references in 2-4 paragraphs), WHO (people/figures mentioned), WHERE (places mentioned), THEMES (key spiritual themes), keyVerses (2-4 related Bible references), practical application for daily life, and a short humble closing prayer.`
+          : isMg
+            ? `Ampidiro amin'ny teny Malagasy: famintinana mazava (andinin-tsoratra 1), fandalinana lalina (tontolon-kevitra ara-tantara, rafitra, teolojia ary fifandraisana amin'ny Filazantsara amin'ny andinin-tsoratra 2-4), IZA (olona voatonona), AIZA (toerana voatonona), LOHAHEVITRA (foto-kevitra ara-panahy), keyVerses (andininy mifandraika 2-5 amin'ny anarana boky frantsay na malagasy), fampiharana eo amin'ny fiainana andavanandro, ary vavaka fohy manetry tena.`
+            : `Inclure : un résumé narratif limpide (1 paragraphe fluide comme un bon commentaire éditorial), une étude approfondie (contexte historique, structure littéraire, portée théologique et liens avec l'Évangile en 2 à 4 paragraphes), QUI (personnages/acteurs cités), OÙ (lieux mentionnés), THÈMES (grands thèmes spirituels), versets clés parallèles (2 à 5 références), une application concrète pour la vie quotidienne, et une courte prière sobre et personnelle.`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const interaction = await ai.interactions.create({
+        model: MODEL,
+        input: studyPrompt,
+        system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              summary: { type: 'string' },
+              deepStudy: { type: 'string' },
+              who: { type: 'array', items: { type: 'string' } },
+              where: { type: 'array', items: { type: 'string' } },
+              themes: { type: 'array', items: { type: 'string' } },
+              keyVerses: { type: 'array', items: { type: 'string' } },
+              application: { type: 'string' },
+              prayer: { type: 'string' },
+            },
+            required: ['summary', 'deepStudy', 'who', 'where', 'themes', 'keyVerses', 'application', 'prayer'],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
+      }
+      const data = JSON.parse(raw);
+      return res.json({
+        summary: String(data.summary || '').slice(0, 3000),
+        deepStudy: String(data.deepStudy || '').slice(0, 7000),
+        who: Array.isArray(data.who) ? data.who.slice(0, 12).map((s: unknown) => String(s).slice(0, 60)) : [],
+        where: Array.isArray(data.where) ? data.where.slice(0, 10).map((s: unknown) => String(s).slice(0, 60)) : [],
+        themes: Array.isArray(data.themes) ? data.themes.slice(0, 8).map((s: unknown) => String(s).slice(0, 60)) : [],
+        keyVerses: Array.isArray(data.keyVerses) ? data.keyVerses.slice(0, 8).map((s: unknown) => String(s).slice(0, 80)) : [],
+        application: String(data.application || '').slice(0, 2000),
+        prayer: String(data.prayer || '').slice(0, 1500),
+      });
+    } catch (err) {
+      console.error('AI /bible-study error:', err);
+      const { status, message: msg } = formatApiError(err);
+      return res.status(status).json({ error: msg });
+    }
+  });
+
+  // 9. AI Bible Concordance (semantic & thematic verse lookup)
+  app.post('/api/ai/concordance', async (req, res) => {
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        error: "La clé Gemini n'est pas configurée côté serveur (GEMINI_API_KEY).",
+      });
+    }
+
+    const parsed = concordanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Requête de concordance invalide.' });
+    }
+
+    const { query, language = 'fr' } = parsed.data;
+    const isEn = language === 'en';
+    const isMg = language === 'mg';
+
+    try {
+      const prompt = isEn
+        ? `Build a concise biblical concordance for the topic, word, or question: "${query}". Provide a crisp theological definition, an optional Strong's hint (Greek/Hebrew term if helpful), and 8 to 10 verified canonical Bible references spread across Old and New Testaments with exact French canonical book names (e.g., Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques).`
+        : isMg
+          ? `Manaova concordance (lisitr'andininy) ara-baiboly mazava ho an'ny lohahevitra na teny: "${query}" amin'ny teny Malagasy. Omeo famaritana fohy, torohevitra Strong's raha ilaina, ary andinin-tsoratra 8 hatramin'ny 10 (ampiasao ny anarana boky frantsay marina ao amin'ny saha bookName toy ny Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques mba hahafahan'ny fampiharana manokatra azy).`
+          : `Construis une concordance biblique rigoureuse pour le thème, mot ou besoin : « ${query} ». Fournis une brève définition biblique, un indice Strong’s éventuel (mot hébreu/grec si pertinent), et 8 à 10 références bibliques canoniques réelles réparties entre l’Ancien et le Nouveau Testament avec le nom exact du livre en français (ex: Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Éphésiens, Philippiens, Hébreux, Jacques). Pour chaque entrée, donne un court extrait fidèle ou résumé du verset et pourquoi il éclaire la recherche.`;
+
+      const interaction = await ai.interactions.create({
+        model: MODEL,
+        input: prompt,
+        system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              theme: { type: 'string' },
+              definition: { type: 'string' },
+              strongHint: { type: 'string' },
+              entries: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    reference: { type: 'string' },
+                    bookName: { type: 'string' },
+                    chapter: { type: 'integer' },
+                    verse: { type: 'integer' },
+                    excerpt: { type: 'string' },
+                    relevance: { type: 'string' },
+                  },
+                  required: ['reference', 'bookName', 'chapter', 'verse', 'excerpt', 'relevance'],
+                },
+              },
+            },
+            required: ['theme', 'definition', 'entries'],
+          },
+        },
+      });
+
+      const raw = interaction.output_text?.trim();
+      if (!raw) {
+        return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
+      }
+      const data = JSON.parse(raw);
+      return res.json({
+        theme: String(data.theme || query).slice(0, 120),
+        definition: String(data.definition || '').slice(0, 1200),
+        strongHint: String(data.strongHint || '').slice(0, 240),
+        entries: Array.isArray(data.entries)
+          ? data.entries.slice(0, 12).map((e: Record<string, unknown>) => ({
+              reference: String(e.reference || '').slice(0, 80),
+              bookName: String(e.bookName || '').slice(0, 60),
+              chapter: Math.max(1, Math.round(Number(e.chapter) || 1)),
+              verse: Math.max(1, Math.round(Number(e.verse) || 1)),
+              excerpt: String(e.excerpt || '').slice(0, 400),
+              relevance: String(e.relevance || '').slice(0, 260),
+            }))
+          : [],
+      });
+    } catch (err) {
+      console.error('AI /concordance error:', err);
       const { status, message: msg } = formatApiError(err);
       return res.status(status).json({ error: msg });
     }

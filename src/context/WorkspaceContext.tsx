@@ -1124,6 +1124,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           reminderDate: (data.reminderDate || '').slice(0, 10),
           answeredDate: (data.answeredDate || '').slice(0, 10),
           testimonyId: (data.testimonyId || '').slice(0, 128),
+          linkedGoalId: (data.linkedGoalId || '').slice(0, 128),
           updatedAt: serverTimestamp(),
         });
         if (existingId) await updateDoc(doc(db, path), payload);
@@ -1696,12 +1697,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const id = generateDocId('bn');
       const safeStart = Math.max(1, Math.min(250, Math.round(data.verseStart)));
       const safeEnd = Math.max(safeStart, Math.min(250, Math.round(data.verseEnd)));
+      const safeTags = Array.isArray(data.tags)
+        ? Array.from(
+            new Set(
+              data.tags
+                .map((t) => String(t || '').trim().slice(0, 32))
+                .filter(Boolean)
+            )
+          ).slice(0, 12)
+        : [];
       const created: BibleVerseAnnotation = {
         ...data,
         id,
         ownerId,
         verseStart: safeStart,
         verseEnd: safeEnd,
+        tags: safeTags,
         createdAt: new Date().toISOString(),
       };
       setBibleNotes((prev) => [created, ...prev]);
@@ -1722,6 +1733,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             type: data.type,
             color: data.color || 'amber',
             note: (data.note || '').slice(0, 3000),
+            ...(safeTags.length > 0 ? { tags: safeTags } : {}),
             createdAt: serverTimestamp(),
           })
         );
@@ -1776,6 +1788,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           conclusion: (data.conclusion || '').slice(0, 4000),
           pulpitNotes: (data.pulpitNotes || '').slice(0, 4000),
           aiSuggestions: (data.aiSuggestions || '').slice(0, 8000),
+          structuredPoints: (data.structuredPoints || '').slice(0, 16000),
           updatedAt: serverTimestamp(),
         });
         if (existingId) await updateDoc(doc(db, path), payload);
@@ -1870,6 +1883,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           scriptureRef: (data.scriptureRef || '').slice(0, 200),
           tags: (data.tags || '').slice(0, 240),
           notes: (data.notes || '').slice(0, 16000),
+          personalWord: (data.personalWord || '').slice(0, 6000),
           aiSummary: (data.aiSummary || '').slice(0, 6000),
           hasAudio: Boolean(data.hasAudio),
           audioDurationSec: safeDur,

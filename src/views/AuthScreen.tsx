@@ -26,18 +26,25 @@ export function AuthScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FBF9F5] dark:bg-[#111316] text-[#1C1917] dark:text-[#F2EFEA] grid lg:grid-cols-2 items-stretch">
+    <div className="app-canvas min-h-screen grid lg:grid-cols-2 items-stretch">
       {/* Left column: serene editorial welcome */}
-      <div className="flex flex-col justify-between px-8 py-8 sm:px-14 lg:px-20 lg:py-12">
+      <div className="flex flex-col justify-between px-6 py-8 sm:px-14 lg:px-20 lg:py-12">
         <div className="flex items-center justify-between gap-4">
-          <span className="font-serif text-xl font-semibold tracking-tight whitespace-nowrap shrink-0">
-            École du Saint-Esprit
-          </span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              src="/icon.svg"
+              alt="Logo École du Saint-Esprit"
+              className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
+            />
+            <span className="truncate font-serif text-xl font-semibold tracking-tight text-[var(--app-ink)]">
+              École du Saint-Esprit
+            </span>
+          </div>
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre'}
-            className="p-2 rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] transition-colors cursor-pointer"
+            className="p-2 rounded-lg border border-[var(--app-border)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)] transition-colors cursor-pointer"
           >
             {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>

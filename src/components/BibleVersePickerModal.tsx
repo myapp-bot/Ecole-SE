@@ -4,7 +4,7 @@ import { useWorkspace } from '../context/WorkspaceContext';
 import {
   formatVerseRangeRef,
   loadBibleData,
-  parseBibleJsonFromUrl,
+  parseBibleJsonFileVersions,
   saveBibleData,
   searchInBible,
 } from '../lib/bible';
@@ -17,8 +17,6 @@ interface BibleVersePickerModalProps {
   title?: string;
   allowRange?: boolean;
 }
-
-const BUNDLED_MG65_URL = '/assets/aistudio/Bible_MG65_c98048dd.json';
 
 export function BibleVersePickerModal({
   open,
@@ -113,31 +111,49 @@ export function BibleVersePickerModal({
 
   if (!open) return null;
 
-  const handleLoadBundledMg65 = async () => {
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
     setImportingSample(true);
     try {
-      const parsed = await parseBibleJsonFromUrl(BUNDLED_MG65_URL, "Baiboly Malagasy (MG'65)");
-      const bibleId = 'bible_mg65_bundled';
-      await saveBibleData(bibleId, parsed);
-      await createBibleMeta(
-        {
-          name: parsed.name,
-          description: parsed.description || 'Version malgache classique hors ligne',
-          language: parsed.language || 'mg',
-          format: parsed.format,
-          bookCount: parsed.books.length,
-          verseCount: parsed.verses.length,
-          isFavorite: true,
-          lastBookNumber: parsed.books[0]?.bookNumber ?? 10,
-          lastChapter: 1,
-        },
-        bibleId
-      );
-      setSelectedBibleId(bibleId);
-      setLoadedData(parsed);
-      showToast("Bible MG'65 prête hors ligne.");
+      const versions = await parseBibleJsonFileVersions(file);
+      let firstId = '';
+      let firstData: ParsedBibleData | null = null;
+      for (let i = 0; i < versions.length; i++) {
+        const parsed = versions[i];
+        const bibleId = `bible_${Date.now()}_${i}`;
+        await saveBibleData(bibleId, parsed);
+        await createBibleMeta(
+          {
+            name: parsed.name,
+            description: parsed.description || 'Version importée (format JSON)',
+            language: parsed.language || 'mg',
+            format: parsed.format,
+            bookCount: parsed.books.length,
+            verseCount: parsed.verses.length,
+            isFavorite: bibles.length === 0 && i === 0,
+            lastBookNumber: parsed.books[0]?.bookNumber ?? 10,
+            lastChapter: 1,
+          },
+          bibleId
+        );
+        if (!firstId) {
+          firstId = bibleId;
+          firstData = parsed;
+        }
+      }
+      if (firstId && firstData) {
+        setSelectedBibleId(firstId);
+        setLoadedData(firstData);
+      }
+      if (versions.length > 1) {
+        showToast(`${versions.length} versions séparées : ${versions.map((v) => v.name).join(' · ')}`);
+      } else if (firstData) {
+        showToast(`Bible « ${firstData.name} » importée (${firstData.verses.length} versets).`);
+      }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Impossible de charger la Bible locale.');
+      showToast(err instanceof Error ? err.message : 'Format JSON Bible non reconnu.');
     } finally {
       setImportingSample(false);
     }
@@ -274,17 +290,19 @@ export function BibleVersePickerModal({
               <BookOpen className="mb-3 h-10 w-10 text-[var(--app-gold)] opacity-80" />
               <p className="font-serif text-xl font-medium">Aucune Bible disponible hors ligne</p>
               <p className="mt-1.5 max-w-md text-sm text-[var(--app-ink-muted)]">
-                Chargez en un geste la Bible malgache intégrée (stockée localement sur votre appareil) ou importez votre propre fichier JSON depuis la section Bible.
+                Importez votre fichier Bible au format JSON (Malagasy MG ou King James KJV avec numéros Strong’s) pour sélectionner et insérer des versets hors ligne.
               </p>
-              <button
-                type="button"
-                onClick={handleLoadBundledMg65}
-                disabled={importingSample}
-                className="app-accent-btn mt-5 inline-flex min-h-[44px] items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium disabled:opacity-60"
-              >
+              <label className="app-accent-btn mt-5 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium">
                 <Download className="h-4 w-4" />
-                {importingSample ? 'Chargement hors ligne…' : "Activer la Bible MG'65 hors ligne"}
-              </button>
+                <span>{importingSample ? 'Import en cours…' : 'Importer une Bible JSON'}</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={importingSample}
+                  onChange={handleImportJsonFile}
+                  className="hidden"
+                />
+              </label>
             </div>
           ) : loadingBible ? (
             <div className="py-12 text-center text-sm text-[var(--app-ink-muted)]">

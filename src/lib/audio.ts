@@ -88,14 +88,27 @@ export function pickSupportedAudioMimeType(): string {
   if (typeof MediaRecorder === 'undefined') return '';
   const candidates = [
     'audio/webm;codecs=opus',
-    'audio/ogg;codecs=opus',
     'audio/mp4',
+    'audio/ogg;codecs=opus',
     'audio/webm',
   ];
   for (const type of candidates) {
     if (MediaRecorder.isTypeSupported(type)) return type;
   }
   return '';
+}
+
+export function applyNaturalPlayback(el: HTMLMediaElement | null, speed: number): void {
+  if (!el) return;
+  const extended = el as HTMLMediaElement & {
+    preservesPitch?: boolean;
+    mozPreservesPitch?: boolean;
+    webkitPreservesPitch?: boolean;
+  };
+  if ('preservesPitch' in extended) extended.preservesPitch = true;
+  if ('mozPreservesPitch' in extended) extended.mozPreservesPitch = true;
+  if ('webkitPreservesPitch' in extended) extended.webkitPreservesPitch = true;
+  el.playbackRate = speed;
 }
 
 export function dbToLinear(db: number): number {
@@ -131,9 +144,10 @@ export class AudioRecorderController {
   private onLevel?: (level: number) => void;
 
   async start(
-    bitrateBps: number,
+    bitrateBps = 128000,
     onLevel?: (level: number) => void,
-    initialGainDb = 0
+    initialGainDb = 0,
+    options?: { noiseClean?: boolean }
   ): Promise<void> {
     this.onLevel = onLevel;
     this.chunks = [];
@@ -141,25 +155,34 @@ export class AudioRecorderController {
     this.paused = false;
     this.currentGainDb = initialGainDb;
 
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        // Disable autoGainControl so manual dB gain stays predictable and responsive
-        autoGainControl: false,
-      },
-    });
+    const clean = Boolean(options?.noiseClean);
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          sampleRate: { ideal: 48000 },
+          sampleSize: { ideal: 16 },
+          // Disable aggressive browser voice DSP by default so human timbre stays warm and natural
+          echoCancellation: clean,
+          noiseSuppression: clean,
+          autoGainControl: false,
+        },
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
     this.mediaStream = stream;
 
     let streamToRecord: MediaStream = stream;
 
-    // Route mic -> GainNode (dB) -> DynamicsCompressorNode (soft limiter) -> AnalyserNode -> MediaStreamDestination
+    // Route mic -> GainNode (dB) -> transparent soft limiter -> AnalyserNode -> MediaStreamDestination
+    // Only engage gain/limiter processing when needed to avoid unnecessary resampling artifacts.
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
+      const ctx = new AudioCtx({ sampleRate: 48000 });
       this.audioCtx = ctx;
       if (ctx.state === 'suspended') {
         await ctx.resume().catch(() => {});
@@ -171,11 +194,11 @@ export class AudioRecorderController {
       this.gainNode = gain;
 
       const compressor = ctx.createDynamicsCompressor();
-      compressor.threshold.value = -3;
-      compressor.knee.value = 6;
-      compressor.ratio.value = 12;
-      compressor.attack.value = 0.003;
-      compressor.release.value = 0.15;
+      compressor.threshold.value = -1.5;
+      compressor.knee.value = 12;
+      compressor.ratio.value = 4;
+      compressor.attack.value = 0.01;
+      compressor.release.value = 0.2;
 
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 256;
@@ -185,7 +208,9 @@ export class AudioRecorderController {
       gain.connect(compressor);
       compressor.connect(analyser);
 
-      if (typeof ctx.createMediaStreamDestination === 'function') {
+      // Keep the raw unprocessed microphone stream when gain is 0 dB for maximum voice naturalness,
+      // while still feeding the level meter via Web Audio.
+      if (Math.abs(initialGainDb) >= 0.5 && typeof ctx.createMediaStreamDestination === 'function') {
         const dest = ctx.createMediaStreamDestination();
         compressor.connect(dest);
         if (dest.stream && dest.stream.getAudioTracks().length > 0) {
@@ -205,15 +230,15 @@ export class AudioRecorderController {
       };
       tick();
     } catch {
-      // Fallback gracefully to raw stream if Web Audio graph fails
       streamToRecord = stream;
     }
 
     this.mimeType = pickSupportedAudioMimeType();
-    const options: MediaRecorderOptions = { audioBitsPerSecond: bitrateBps };
-    if (this.mimeType) options.mimeType = this.mimeType;
+    const safeBitrate = Math.max(64000, Math.min(256000, bitrateBps || 128000));
+    const recOptions: MediaRecorderOptions = { audioBitsPerSecond: safeBitrate };
+    if (this.mimeType) recOptions.mimeType = this.mimeType;
 
-    const recorder = new MediaRecorder(streamToRecord, options);
+    const recorder = new MediaRecorder(streamToRecord, recOptions);
     this.recorder = recorder;
     recorder.ondataavailable = (ev) => {
       if (ev.data && ev.data.size > 0) {
@@ -221,7 +246,7 @@ export class AudioRecorderController {
       }
     };
 
-    recorder.start(1000);
+    recorder.start(500);
     this.startMs = Date.now();
   }
 

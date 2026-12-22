@@ -1,13 +1,15 @@
 export type AppSection =
   | 'dashboard'
-  | 'goals'
   | 'bible'
+  | 'readingPlans'
   | 'affirmations'
+  | 'meditation'
   | 'preaching'
   | 'sermonNotes'
-  | 'meditation'
   | 'journals'
+  | 'goals'
   | 'library'
+  | 'mediaLibrary'
   | 'assistant'
   | 'guide'
   | 'settings';
@@ -33,7 +35,15 @@ export type PrayerStatus = 'active' | 'waiting' | 'answered';
 export type ReaderTheme = 'alabaster' | 'sepia' | 'night';
 export type ReaderFont = 'lora' | 'cormorant' | 'manrope';
 export type AnnotationType = 'bookmark' | 'highlight' | 'note';
-export type HighlightColor = 'amber' | 'sage' | 'slate';
+export type HighlightColor =
+  | 'amber'
+  | 'sage'
+  | 'slate'
+  | 'rose'
+  | 'lavender'
+  | 'coral'
+  | 'teal'
+  | 'stone';
 export type SermonStatus = 'draft' | 'review' | 'ready' | 'preached';
 export type SermonAiTask = 'outline' | 'context' | 'illustrations' | 'applications' | 'review';
 export type AmbientSoundId = 'none' | 'rain' | 'forest' | 'pad' | 'ocean' | 'custom';
@@ -178,6 +188,7 @@ export interface PrayerRequest {
   reminderDate?: string;
   answeredDate?: string;
   testimonyId?: string;
+  linkedGoalId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -300,6 +311,7 @@ export interface BibleVerseAnnotation {
   type: AnnotationType;
   color: HighlightColor;
   note?: string;
+  tags?: string[];
   createdAt?: unknown;
 }
 
@@ -316,6 +328,7 @@ export interface ParsedBibleVerse {
   chapter: number;
   verse: number;
   text: string;
+  rawText?: string;
   heading?: string;
 }
 
@@ -328,7 +341,30 @@ export interface ParsedBibleData {
   verses: ParsedBibleVerse[];
 }
 
+export interface StrongLexiconEntry {
+  term: string;
+  originalWord: string;
+  language: string;
+  strongRef: string;
+  transliteration: string;
+  definition: string;
+  theologicalSignificance: string;
+  keyVerses: string;
+  isCustom?: boolean;
+  dateMillis?: number;
+}
+
 // --- PREACHING WORKSHOP ---
+export interface SermonPoint {
+  id: string;
+  title: string;
+  verseRef?: string;
+  verseText?: string;
+  content?: string;
+  illustrationType?: 'bible' | 'quotidien';
+  illustration?: string;
+}
+
 export interface Sermon {
   id: string;
   ownerId: string;
@@ -344,6 +380,7 @@ export interface Sermon {
   centralIdea?: string;
   introduction?: string;
   development?: string;
+  structuredPoints?: string;
   illustrations?: string;
   applications?: string;
   conclusion?: string;
@@ -366,6 +403,7 @@ export interface SermonNote {
   scriptureRef?: string;
   tags?: string;
   notes?: string;
+  personalWord?: string;
   aiSummary?: string;
   hasAudio: boolean;
   audioDurationSec: number;

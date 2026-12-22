@@ -9,63 +9,88 @@
 
 :root,
 [data-theme="alabaster"] {
+  color-scheme: light;
   --app-bg: #FBF9F5;
   --app-surface: #FFFFFF;
   --app-surface-muted: #F3EFE7;
   --app-border: #E4DFD6;
+  --app-border-strong: #CFC7B9;
   --app-text: #1C1917;
+  --app-ink: #1C1917;
   --app-muted: #57534E;
+  --app-ink-muted: #57534E;
   --app-accent: #1E3A5F;
   --app-accent-fg: #FFFFFF;
+  --app-accent-soft: #E9EFF6;
   --app-gold: #8B6D3B;
 }
 
 [data-theme="ivory"] {
+  color-scheme: light;
   --app-bg: #F7F2E8;
   --app-surface: #FFFDFA;
   --app-surface-muted: #EFE7D8;
   --app-border: #E2D5BE;
+  --app-border-strong: #CBB99B;
   --app-text: #221C14;
+  --app-ink: #221C14;
   --app-muted: #665A48;
+  --app-ink-muted: #665A48;
   --app-accent: #6E4E22;
   --app-accent-fg: #FFFDFA;
+  --app-accent-soft: #EFE4D2;
   --app-gold: #A9833D;
 }
 
 [data-theme="sage"] {
+  color-scheme: light;
   --app-bg: #F3F6F3;
   --app-surface: #FCFEFC;
   --app-surface-muted: #E6ECE6;
   --app-border: #D5DFD6;
+  --app-border-strong: #B8C7B9;
   --app-text: #19221C;
+  --app-ink: #19221C;
   --app-muted: #4E5E53;
+  --app-ink-muted: #4E5E53;
   --app-accent: #2D4F3E;
   --app-accent-fg: #F7FAF7;
+  --app-accent-soft: #DFEAE2;
   --app-gold: #8A7544;
 }
 
 [data-theme="night"],
 .dark {
+  color-scheme: dark;
   --app-bg: #111316;
   --app-surface: #191C21;
   --app-surface-muted: #21252C;
   --app-border: #2A2F38;
+  --app-border-strong: #3C4350;
   --app-text: #F2EFEA;
+  --app-ink: #F2EFEA;
   --app-muted: #A6A29A;
+  --app-ink-muted: #A6A29A;
   --app-accent: #7EA6D8;
   --app-accent-fg: #111316;
+  --app-accent-soft: #1E2A3A;
   --app-gold: #C4A56E;
 }
 
 [data-theme="obsidian"] {
+  color-scheme: dark;
   --app-bg: #0B0B0E;
   --app-surface: #141418;
   --app-surface-muted: #1D1C1A;
   --app-border: #2C2923;
+  --app-border-strong: #443E32;
   --app-text: #F5F1E8;
+  --app-ink: #F5F1E8;
   --app-muted: #A89F8F;
+  --app-ink-muted: #A89F8F;
   --app-accent: #D8B878;
   --app-accent-fg: #0B0B0E;
+  --app-accent-soft: #262118;
   --app-gold: #D8B878;
 }
 
@@ -230,6 +255,31 @@
 
 .breathe-halo {
   animation: breathePulse 8s ease-in-out infinite;
+}
+
+/* Smooth auto-scrolling motivation verse banner */
+@keyframes verseMarquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.verse-marquee-track {
+  animation: verseMarquee 45s linear infinite;
+}
+
+.verse-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+/* MySword verse reading helpers */
+.mysword-verse-num {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.5px;
 }
 
 /* Gentle motion under 200ms respecting reduced motion */

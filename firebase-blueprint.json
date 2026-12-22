@@ -157,7 +157,7 @@
         "chapterTitle": { "type": "string", "maxLength": 200 },
         "quote": { "type": "string", "maxLength": 2000 },
         "note": { "type": "string", "maxLength": 3000 },
-        "color": { "type": "string", "enum": ["amber", "sage", "slate"] },
+        "color": { "type": "string", "enum": ["amber", "sage", "slate", "rose", "lavender", "coral", "teal", "stone"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "type", "chapterIndex", "chapterTitle", "createdAt"]
@@ -239,8 +239,9 @@
         "refLabel": { "type": "string", "minLength": 1, "maxLength": 160 },
         "textSnapshot": { "type": "string", "maxLength": 4000 },
         "type": { "type": "string", "enum": ["bookmark", "highlight", "note"] },
-        "color": { "type": "string", "enum": ["amber", "sage", "slate"] },
+        "color": { "type": "string", "enum": ["amber", "sage", "slate", "rose", "lavender", "coral", "teal", "stone"] },
         "note": { "type": "string", "maxLength": 3000 },
+        "tags": { "type": "array", "description": "Optional verse theme tags (max 12)." },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "bibleId", "bibleName", "bookNumber", "chapter", "verseStart", "verseEnd", "refLabel", "type", "color", "createdAt"]

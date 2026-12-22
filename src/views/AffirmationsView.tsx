@@ -31,6 +31,7 @@ import {
 } from '../lib/audio';
 import { affirmationVoiceKey } from '../lib/affirmationPlaylists';
 import { useSectionCategories } from '../lib/customCategories';
+import { AbLoopBar } from '../components/AbLoopBar';
 import { AffirmationPlaylistsPanel } from '../components/AffirmationPlaylistsPanel';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { CategorySelect } from '../components/CategorySelect';
@@ -461,7 +462,7 @@ export function AffirmationsView({
       const ctrl = new AudioRecorderController();
       recorderRef.current = ctrl;
       setRecElapsed(0);
-      await ctrl.start(32000, (lvl) => setMicLevel(lvl), recGainDb);
+      await ctrl.start(128000, (lvl) => setMicLevel(lvl), recGainDb);
       setRecState('recording');
     } catch {
       showToast('Accès au microphone refusé ou indisponible.');
@@ -1254,6 +1255,7 @@ export function AffirmationsView({
                 {modalVoiceUrl && (
                   <div className="space-y-2 border-t border-[var(--app-border)] pt-2.5">
                     <audio ref={modalAudioRef} controls src={modalVoiceUrl} className="w-full" />
+                    <AbLoopBar mediaRef={modalAudioRef} srcKey={modalVoiceUrl} compact />
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                       <label className="flex flex-1 items-center gap-2 text-[var(--app-ink-muted)]">
                         <span className="shrink-0">Gain lecture</span>

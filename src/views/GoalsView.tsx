@@ -13,7 +13,8 @@ import type { GoalCategory, GoalStatus, SpiritualGoal } from '../lib/types';
 const DEFAULT_GOAL_CATEGORY_KEYS = Object.keys(GOAL_CATEGORIES);
 
 export function GoalsView() {
-  const { goals, saveGoal, updateGoalProgress, removeGoal, showToast } = useWorkspace();
+  const { goals, prayers, affirmations, saveGoal, updateGoalProgress, removeGoal, showToast } =
+    useWorkspace();
   const {
     categories: goalCategories,
     customCategories: customGoalCategories,
@@ -360,18 +361,20 @@ export function GoalsView() {
           </button>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2 gap-4">
+        <div className="grid gap-4 md:grid-cols-2">
           {filtered.map((goal) => {
             const pct = Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100));
+            const linkedPrayers = prayers.filter((p) => p.linkedGoalId === goal.id);
+            const linkedAffirmations = affirmations.filter((a) => a.linkedGoalId === goal.id);
             return (
               <article
                 key={goal.id}
-                className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 flex flex-col justify-between gap-4"
+                className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-6"
               >
-                <div>
-                  <div className="flex items-start justify-between gap-3 mb-2">
-                    <div>
-                      <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
+                <div className="min-w-0">
+                  <div className="mb-2 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs text-[var(--app-ink-muted)]">
                         {GOAL_CATEGORIES[goal.category as GoalCategory] || goal.category} · {GOAL_STATUS_LABELS[goal.status]}
                       </p>
                       <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA] mt-0.5 leading-snug">
@@ -406,11 +409,31 @@ export function GoalsView() {
                     </p>
                   )}
                   {(goal.deadline || goal.reminderTime) && (
-                    <p className="text-xs text-[#57534E] dark:text-[#A6A29A] mt-2 tabular-nums">
+                    <p className="mt-2 text-xs tabular-nums text-[var(--app-ink-muted)]">
                       {goal.deadline ? `Échéance : ${formatFrenchDate(goal.deadline)}` : ''}
                       {goal.deadline && goal.reminderTime ? ' · ' : ''}
                       {goal.reminderTime ? `Rappel à ${goal.reminderTime}` : ''}
                     </p>
+                  )}
+                  {(linkedPrayers.length > 0 || linkedAffirmations.length > 0) && (
+                    <div className="mt-3 space-y-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-2.5 text-[11px]">
+                      {linkedPrayers.length > 0 && (
+                        <p className="text-[var(--app-ink)]">
+                          <span className="font-semibold text-[var(--app-accent)]">
+                            Prières liées ({linkedPrayers.length}) :
+                          </span>{' '}
+                          {linkedPrayers.map((p) => p.title).join(' · ')}
+                        </p>
+                      )}
+                      {linkedAffirmations.length > 0 && (
+                        <p className="text-[var(--app-ink)]">
+                          <span className="font-semibold text-[var(--app-gold)]">
+                            Déclarations liées ({linkedAffirmations.length}) :
+                          </span>{' '}
+                          {linkedAffirmations.map((a) => a.title).join(' · ')}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
 

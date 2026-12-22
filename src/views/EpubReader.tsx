@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignJustify,
+  AlignLeft,
   ArrowLeft,
   Bookmark,
   BookOpen,
@@ -371,14 +373,14 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
   const themeStyle = READER_THEMES[readerTheme];
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-[#FBF9F5] dark:bg-[#111316]">
+    <div className="fixed inset-0 z-40 flex flex-col bg-[var(--app-bg)]">
       {/* Reader top bar */}
-      <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21] shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-[var(--app-border)] bg-[var(--app-surface)] px-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#57534E] dark:text-[#A6A29A] hover:text-[#1C1917] dark:hover:text-[#F2EFEA] cursor-pointer whitespace-nowrap shrink-0"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Bibliothèque</span>
@@ -457,7 +459,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
             </div>
           ) : currentChapter ? (
             <div
-              className="mx-auto px-5 py-8 sm:px-10 sm:py-10"
+              className="mx-auto w-full max-w-full overflow-x-hidden px-4 py-6 sm:px-10 sm:py-10"
               style={{
                 maxWidth:
                   typoPrefs.contentWidth === 'narrow'
@@ -526,6 +528,19 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
                   </select>
                   <button
                     type="button"
+                    onClick={() => updateTypoPrefs({ textAlign: typoPrefs.textAlign === 'justify' ? 'left' : 'justify' })}
+                    aria-label={typoPrefs.textAlign === 'justify' ? 'Aligner à gauche' : 'Justifier le texte'}
+                    title={typoPrefs.textAlign === 'justify' ? 'Aligné : Justifié (cliquer pour gauche)' : 'Aligné : Gauche (cliquer pour justifier)'}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-current/25 px-2 py-1 text-xs"
+                  >
+                    {typoPrefs.textAlign === 'justify' ? (
+                      <AlignJustify className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlignLeft className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => handleSavePrefs(readerTheme, readerFont, Math.max(14, fontSize - 1))}
                     className="cursor-pointer rounded border border-current/20 px-2 py-0.5"
                   >
@@ -572,7 +587,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
               </h1>
 
               <div
-                className="reading-prose"
+                className="reading-prose max-w-full break-words overflow-x-hidden"
                 style={{
                   fontFamily: READER_FONTS[readerFont].css,
                   fontSize: `${fontSize}px`,
@@ -616,8 +631,13 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
 
         {/* Side panel */}
         {sideOpen && parsed && (
-          <aside className="w-full max-w-[380px] border-l border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#191C21] flex flex-col min-h-0 shrink-0 max-md:fixed max-md:inset-y-14 max-md:right-0 max-md:z-50 max-md:shadow-2xl">
-            <div className="flex border-b border-[#E4DFD6] dark:border-[#2A2F38] px-2">
+          <>
+            <div
+              className="fixed inset-0 top-14 z-40 bg-black/35 md:hidden"
+              onClick={() => setSideOpen(false)}
+            />
+            <aside className="flex min-h-0 w-full max-w-[380px] shrink-0 flex-col border-l border-[var(--app-border)] bg-[var(--app-surface)] max-md:fixed max-md:inset-y-14 max-md:right-0 max-md:z-50 max-md:shadow-2xl">
+            <div className="flex border-b border-[var(--app-border)] px-2">
               {([
                 ['toc', 'Chapitres'],
                 ['search', 'Recherche'],
@@ -957,6 +977,7 @@ export function EpubReader({ book, onClose }: EpubReaderProps) {
               )}
             </div>
           </aside>
+          </>
         )}
       </div>
     </div>

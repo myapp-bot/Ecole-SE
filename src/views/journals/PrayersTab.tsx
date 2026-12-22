@@ -16,7 +16,7 @@ interface PrayersTabProps {
 }
 
 export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
-  const { prayers, savePrayer, markPrayerAnswered, removePrayer, showToast } = useWorkspace();
+  const { prayers, goals, savePrayer, markPrayerAnswered, removePrayer, showToast } = useWorkspace();
   const {
     categories: prayerCategories,
     customCategories: customPrayerCategories,
@@ -37,6 +37,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
   const [priority, setPriority] = useState<PrayerPriority>('medium');
   const [status, setStatus] = useState<PrayerStatus>('active');
   const [reminderDate, setReminderDate] = useState('');
+  const [linkedGoalId, setLinkedGoalId] = useState('');
 
   const openNew = () => {
     setEditing(null);
@@ -46,6 +47,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
     setPriority('medium');
     setStatus('active');
     setReminderDate('');
+    setLinkedGoalId('');
     setFormError(null);
     setShowForm(true);
   };
@@ -58,6 +60,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
     setPriority(p.priority);
     setStatus(p.status);
     setReminderDate(p.reminderDate || '');
+    setLinkedGoalId(p.linkedGoalId || '');
     setFormError(null);
     setShowForm(true);
   };
@@ -81,6 +84,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
           reminderDate,
           answeredDate: editing?.answeredDate || '',
           testimonyId: editing?.testimonyId || '',
+          linkedGoalId: linkedGoalId || '',
         },
         editing?.id
       );
@@ -148,7 +152,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
       {showForm && (
         <form
           onSubmit={handleSubmit}
-          className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 space-y-4"
+          className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-6"
         >
           <div className="flex items-center justify-between">
             <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
@@ -243,15 +247,33 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-1.5">
+              <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
                 Date de rappel
               </label>
               <input
                 type="date"
                 value={reminderDate}
                 onChange={(e) => setReminderDate(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm rounded-lg bg-[#FBF9F5] dark:bg-[#111316] border border-[#E4DFD6] dark:border-[#2A2F38]"
+                className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 py-2 text-sm text-[var(--app-ink)]"
               />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)]">
+                Objectif spirituel lié (optionnel)
+              </label>
+              <select
+                value={linkedGoalId}
+                onChange={(e) => setLinkedGoalId(e.target.value)}
+                className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3.5 py-2 text-sm text-[var(--app-ink)]"
+              >
+                <option value="">Aucun objectif lié</option>
+                {goals.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.title}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -283,16 +305,18 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
           </p>
         </div>
       ) : (
-        <div className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl divide-y divide-[#ECE7DF] dark:divide-[#262B33]">
-          {filtered.map((p) => (
-            <article key={p.id} className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="space-y-1.5 min-w-0">
-                <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
+        <div className="divide-y divide-[var(--app-border)] rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)]">
+          {filtered.map((p) => {
+            const linkedGoal = p.linkedGoalId ? goals.find((g) => g.id === p.linkedGoalId) : null;
+            return (
+            <article key={p.id} className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-start sm:p-6">
+              <div className="min-w-0 space-y-1.5">
+                <p className="text-xs text-[var(--app-ink-muted)]">
                   {p.category} · Priorité {PRAYER_PRIORITIES[p.priority].toLowerCase()} ·{' '}
                   <span
                     className={
                       p.status === 'answered'
-                        ? 'text-[#2F6F4E] dark:text-[#6BC490] font-medium'
+                        ? 'font-medium text-emerald-700 dark:text-emerald-400'
                         : ''
                     }
                   >
@@ -301,13 +325,27 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
                   {p.answeredDate ? ` le ${formatFrenchDate(p.answeredDate)}` : ''}
                   {p.reminderDate && p.status !== 'answered' ? ` · Rappel ${formatFrenchDate(p.reminderDate)}` : ''}
                 </p>
-                <h3 className="font-serif text-xl text-[#1C1917] dark:text-[#F2EFEA]">
+                <h3 className="font-serif text-xl text-[var(--app-ink)]">
                   {p.title}
                 </h3>
                 {p.description && (
-                  <p className="text-sm text-[#57534E] dark:text-[#A6A29A] leading-relaxed">
+                  <p className="text-sm leading-relaxed text-[var(--app-ink-muted)]">
                     {p.description}
                   </p>
+                )}
+                {(linkedGoal || p.testimonyId) && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {linkedGoal && (
+                      <span className="inline-flex items-center gap-1 rounded border border-[var(--app-accent)]/30 bg-[var(--app-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--app-accent)]">
+                        Objectif lié : {linkedGoal.title}
+                      </span>
+                    )}
+                    {p.testimonyId && (
+                      <span className="inline-flex items-center gap-1 rounded border border-[var(--app-gold)]/35 bg-[var(--app-surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--app-gold)]">
+                        Témoignage associé
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -357,7 +395,8 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
                 </button>
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

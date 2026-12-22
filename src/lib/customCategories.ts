@@ -6,7 +6,8 @@ export type CategorySectionKey =
   | 'prayers'
   | 'testimonies'
   | 'goals'
-  | 'library';
+  | 'library'
+  | 'mediaLibrary';
 
 const STORAGE_KEY = 'ese_custom_categories_v1';
 const CHANGE_EVENT = 'ese:custom-categories-changed';

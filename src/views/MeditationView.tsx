@@ -15,6 +15,7 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
+import { AbLoopBar } from '../components/AbLoopBar';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { TypographyPopoverButton } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
@@ -331,7 +332,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
       const ctrl = new AudioRecorderController();
       recorderRef.current = ctrl;
       setRecElapsed(0);
-      await ctrl.start(32000, (lvl) => setMicLevel(lvl), recGainDb);
+      await ctrl.start(128000, (lvl) => setMicLevel(lvl), recGainDb);
       setRecState('recording');
     } catch {
       showToast('Accès au microphone refusé.');
@@ -564,7 +565,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-5 overflow-x-clip">
       {/* Hidden audio elements */}
       {voiceUrl && (
         <audio ref={voiceAudioRef} src={voiceUrl} onEnded={handleVoiceEnded} className="hidden" />
@@ -575,19 +576,19 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
 
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="font-sans text-xs uppercase tracking-[0.18em] text-[#8B6D3B] dark:text-[#C4A56E]">
+        <div className="min-w-0">
+          <p className="font-sans text-xs uppercase tracking-[0.18em] text-[var(--app-gold)]">
             Silence & contemplation
           </p>
-          <h2 className="mt-1 font-serif text-3xl font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
+          <h2 className="mt-1 font-serif text-3xl font-semibold text-[var(--app-ink)]">
             Méditation profonde
           </h2>
-          <p className="mt-1 text-sm text-[#6B655D] dark:text-[#A39E96]">
+          <p className="mt-1 text-sm text-[var(--app-ink-muted)]">
             Créez un espace paisible avec fond sonore hors-ligne ou votre musique, enregistrez votre voix et réécoutez en boucle.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
@@ -609,7 +610,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                 return null;
               });
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6CA] bg-white px-3.5 py-2 text-xs font-medium dark:border-[#303640] dark:bg-[#191C21]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)]"
           >
             <Plus className="h-3.5 w-3.5" />
             Nouvelle session
@@ -618,7 +619,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
             type="button"
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-white hover:bg-[#172E4C] disabled:opacity-60 dark:bg-[#7EA6D8] dark:text-[#111316]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--app-accent)] px-4 py-2 text-xs font-medium text-[var(--app-accent-fg)] hover:opacity-90 disabled:opacity-60"
           >
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             Enregistrer
@@ -626,32 +627,32 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-12">
         {/* Saved Sessions */}
-        <aside className="space-y-2 lg:col-span-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#7A746B] dark:text-[#969087]">
+        <aside className="min-w-0 space-y-2 lg:col-span-3">
+          <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-ink-muted)]">
             Mes sessions ({meditations.length})
           </p>
           {meditations.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#D6CFC3] bg-white p-5 text-center text-xs text-[#7A746B] dark:border-[#343B46] dark:bg-[#191C21]">
+            <div className="rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface)] p-5 text-center text-xs text-[var(--app-ink-muted)]">
               Enregistrez vos méditations favorites pour les retrouver et les réécouter facilement.
             </div>
           ) : (
             meditations.map((m) => (
               <div
                 key={m.id}
-                className={`flex items-start justify-between gap-2 rounded-xl border p-3 transition ${
+                className={`flex min-w-0 items-start justify-between gap-2 rounded-xl border p-3 transition ${
                   selectedId === m.id
-                    ? 'border-[#1E3A5F] bg-[#1E3A5F]/6 dark:border-[#7EA6D8] dark:bg-[#7EA6D8]/12'
-                    : 'border-[#E4DFD6] bg-white dark:border-[#2A2F38] dark:bg-[#191C21]'
+                    ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)]'
+                    : 'border-[var(--app-border)] bg-[var(--app-surface)]'
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => openSession(m)}
-                  className="min-w-0 flex-1 text-left"
+                  className="min-w-0 flex-1 cursor-pointer text-left"
                 >
-                  <p className="truncate font-serif text-base font-semibold">{m.title}</p>
+                  <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">{m.title}</p>
                   <p className="truncate text-[11px] text-[#8B6D3B] dark:text-[#C4A56E]">
                     {m.scriptureRef || `${m.durationMin} min`}
                     {m.hasVoice ? ` · Voix ${formatDuration(m.voiceDurationSec)}` : ''}
@@ -683,9 +684,9 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
         </aside>
 
         {/* Main Studio */}
-        <div className="space-y-5 lg:col-span-9">
+        <div className="min-w-0 max-w-full space-y-5 lg:col-span-9">
           {/* Focus & Timer Sanctuary Card */}
-          <div className="relative overflow-hidden rounded-2xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]">
+          <div className="relative overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-6">
             {imageUrl && (
               <>
                 <img
@@ -694,17 +695,17 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-20"
                 />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/80 via-white/70 to-white/85 dark:from-[#191C21]/85 dark:via-[#191C21]/75 dark:to-[#191C21]/90" />
+                <div className="pointer-events-none absolute inset-0 bg-[var(--app-surface)]/80" />
               </>
             )}
-            <div className="relative grid gap-6 md:grid-cols-12 md:items-center">
-              <div className="space-y-3 md:col-span-7">
+            <div className="relative grid min-w-0 gap-5 md:grid-cols-12 md:items-center">
+              <div className="min-w-0 space-y-3 md:col-span-7">
                 <input
                   type="text"
                   value={draft.title}
                   onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                   placeholder="Titre de ce moment (ex: Demeurer dans la paix)"
-                  className="w-full bg-transparent font-serif text-2xl font-semibold focus:outline-none"
+                  className="w-full min-w-0 bg-transparent font-serif text-xl font-semibold text-[var(--app-ink)] focus:outline-none sm:text-2xl"
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -712,12 +713,12 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                     value={draft.scriptureRef || ''}
                     onChange={(e) => setDraft({ ...draft, scriptureRef: e.target.value })}
                     placeholder="Passage biblique (ex: Psaume 23:1-3)"
-                    className="min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-1.5 text-xs text-[var(--app-ink)]"
                   />
                   <button
                     type="button"
                     onClick={() => setVersePickerOpen(true)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
                     Verset
@@ -728,15 +729,15 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   value={draft.scriptureText || ''}
                   onChange={(e) => setDraft({ ...draft, scriptureText: e.target.value })}
                   placeholder="Texte biblique ou pensée centrale à méditer lentement…"
-                  className="w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5]/95 p-3 text-sm italic leading-relaxed dark:border-[#303640] dark:bg-[#111316]/95"
+                  className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)]/95 p-3 text-sm italic leading-relaxed text-[var(--app-ink)]"
                   style={{ fontFamily: 'Lora, Georgia, serif' }}
                 />
               </div>
 
               {/* Timer & Breathing Orb */}
-              <div className="flex flex-col items-center justify-center rounded-2xl bg-[#F7F3EC]/90 p-6 text-center backdrop-blur-xs dark:bg-[#12151A]/85 md:col-span-5">
+              <div className="flex min-w-0 flex-col items-center justify-center rounded-2xl bg-[var(--app-surface-muted)] p-4 text-center backdrop-blur-xs sm:p-6 md:col-span-5">
                 <div
-                  className="flex h-28 w-28 items-center justify-center rounded-full border-2 border-[#8B6D3B]/40 bg-white shadow-inner transition-transform duration-1000 dark:border-[#C4A56E]/40 dark:bg-[#1A1E25]"
+                  className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-[var(--app-gold)]/40 bg-[var(--app-surface)] shadow-inner transition-transform duration-1000 sm:h-28 sm:w-28"
                   style={{
                     transform:
                       breathLabel && timerRunning
@@ -808,12 +809,12 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   </button>
                 </div>
 
-                <div className="mt-3 flex items-center gap-1.5 text-[11px]">
-                  <span className="text-[#7A746B]">Respiration :</span>
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+                  <span className="text-[var(--app-ink-muted)]">Respiration :</span>
                   <select
                     value={breathId}
                     onChange={(e) => setBreathId(e.target.value as 'off' | 'box' | 'calm')}
-                    className="rounded border border-[#DDD6CA] bg-white px-2 py-0.5 text-[11px] dark:border-[#303640] dark:bg-[#1F242C]"
+                    className="max-w-full rounded border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[11px] text-[var(--app-ink)]"
                   >
                     {BREATH_MODES.map((b) => (
                       <option key={b.id} value={b.id}>
@@ -865,12 +866,12 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
           />
 
           {/* Two-column Audio Mixer: Ambient Music + Voice Loop */}
-          <div className="grid gap-5 md:grid-cols-2">
+          <div className="grid min-w-0 gap-5 md:grid-cols-2">
             {/* Ambient Sound Mixer */}
-            <div className="space-y-4 rounded-2xl border border-[#E4DFD6] bg-white p-5 dark:border-[#2A2F38] dark:bg-[#191C21]">
-              <div className="flex items-center justify-between">
-                <p className="inline-flex items-center gap-2 text-sm font-semibold">
-                  <Music className="h-4 w-4 text-[#8B6D3B] dark:text-[#C4A56E]" />
+            <div className="min-w-0 space-y-4 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--app-ink)]">
+                  <Music className="h-4 w-4 text-[var(--app-gold)]" />
                   Musique / Ambiance de fond
                 </p>
                 <button
@@ -941,9 +942,9 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
             </div>
 
             {/* Voice Recorder & Loop Player */}
-            <div className="space-y-4 rounded-2xl border border-[#E4DFD6] bg-white p-5 dark:border-[#2A2F38] dark:bg-[#191C21]">
-              <p className="inline-flex items-center gap-2 text-sm font-semibold">
-                <Mic className="h-4 w-4 text-[#1E3A5F] dark:text-[#7EA6D8]" />
+            <div className="min-w-0 space-y-4 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-5">
+              <p className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--app-ink)]">
+                <Mic className="h-4 w-4 text-[var(--app-accent)]" />
                 Ma voix en boucle
               </p>
 
@@ -1016,14 +1017,17 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
               </div>
 
               {voiceUrl && (
-                <p className="text-[11px] text-[#7A746B]">
-                  Enregistrement : {formatDuration(draft.voiceDurationSec)} ·{' '}
-                  {formatBytes(draft.voiceSizeBytes)}
-                  {(voicePlaying || loopCountDone > 0) &&
-                    ` · Lecture ${loopCountDone + (voicePlaying ? 1 : 0)}/${
-                      draft.loopMode === 'inf' ? '∞' : draft.loopMode
-                    }`}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-[11px] text-[#7A746B]">
+                    Enregistrement : {formatDuration(draft.voiceDurationSec)} ·{' '}
+                    {formatBytes(draft.voiceSizeBytes)}
+                    {(voicePlaying || loopCountDone > 0) &&
+                      ` · Lecture ${loopCountDone + (voicePlaying ? 1 : 0)}/${
+                        draft.loopMode === 'inf' ? '∞' : draft.loopMode
+                      }`}
+                  </p>
+                  <AbLoopBar mediaRef={voiceAudioRef} srcKey={voiceUrl} compact />
+                </div>
               )}
 
               <div className="space-y-2 border-t border-[#EFEAE0] pt-3 dark:border-[#262B33]">
@@ -1063,9 +1067,9 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   ))}
                 </div>
 
-                <label className="flex items-center gap-3 pt-1 text-xs">
-                  <Volume2 className="h-4 w-4 shrink-0 text-[#7A746B]" />
-                  <span className="w-24 text-[#6B655D] dark:text-[#A39E96]">
+                <label className="flex min-w-0 flex-wrap items-center gap-2 pt-1 text-xs">
+                  <Volume2 className="h-4 w-4 shrink-0 text-[var(--app-ink-muted)]" />
+                  <span className="shrink-0 text-[var(--app-ink-muted)]">
                     Volume voix
                   </span>
                   <input
@@ -1075,9 +1079,9 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                     step={0.02}
                     value={voiceVolume}
                     onChange={(e) => setVoiceVolume(Number(e.target.value))}
-                    className="flex-1"
+                    className="min-w-[80px] flex-1 accent-[var(--app-accent)]"
                   />
-                  <span className="w-9 text-right tabular-nums text-[#7A746B]">
+                  <span className="w-9 shrink-0 text-right tabular-nums text-[var(--app-ink-muted)]">
                     {Math.round(voiceVolume * 100)}%
                   </span>
                 </label>

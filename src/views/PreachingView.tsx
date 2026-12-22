@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Download,
+  Lightbulb,
   Loader2,
   Mic,
   Plus,
@@ -19,9 +20,31 @@ import {
 import { MarkdownText } from '../components/MarkdownText';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { apiUrl } from '../lib/api';
-import { SERMON_AI_TASKS, SERMON_STATUS_LABELS, todayIso } from '../lib/constants';
+import { generateDocId, SERMON_AI_TASKS, SERMON_STATUS_LABELS, todayIso } from '../lib/constants';
 import { PulpitMode } from './PulpitMode';
-import type { Sermon, SermonAiTask, SermonStatus, VerseHandoff } from '../lib/types';
+import type { Sermon, SermonAiTask, SermonPoint, SermonStatus, VerseHandoff } from '../lib/types';
+
+function parsePoints(raw?: string): SermonPoint[] {
+  if (!raw?.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function emptyPoint(): SermonPoint {
+  return {
+    id: generateDocId('pt'),
+    title: '',
+    verseRef: '',
+    verseText: '',
+    content: '',
+    illustrationType: 'bible',
+    illustration: '',
+  };
+}
 
 interface PreachingViewProps {
   pendingVerse?: VerseHandoff | null;
@@ -47,6 +70,7 @@ function emptyDraft(): Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'
     conclusion: '',
     pulpitNotes: '',
     aiSuggestions: '',
+    structuredPoints: '[]',
   };
 }
 
@@ -63,11 +87,28 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
   const [statusFilter, setStatusFilter] = useState<'all' | SermonStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptyDraft);
+  const [points, setPoints] = useState<SermonPoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [pulpitOpen, setPulpitOpen] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
+  const [versePickerPointId, setVersePickerPointId] = useState<string | null>(null);
   const [devPreview, setDevPreview] = useState(false);
   const devRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const kpis = useMemo(() => {
+    const total = sermons.length;
+    const preached = sermons.filter((s) => s.status === 'preached').length;
+    const ready = sermons.filter((s) => s.status === 'ready').length;
+    const drafts = sermons.filter((s) => s.status === 'draft' || s.status === 'review').length;
+    const avgMin =
+      total > 0
+        ? Math.round(sermons.reduce((sum, s) => sum + (s.targetMinutes || 30), 0) / total)
+        : 0;
+    const seriesCount = new Set(
+      sermons.map((s) => (s.series || '').trim().toLowerCase()).filter(Boolean)
+    ).size;
+    return { total, preached, ready, drafts, avgMin, seriesCount };
+  }, [sermons]);
 
   // AI panel state
   const [aiOpen, setAiOpen] = useState(false);
@@ -95,6 +136,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
 
   const openSermon = (s: Sermon) => {
     setSelectedId(s.id);
+    setPoints(parsePoints(s.structuredPoints));
     setDraft({
       title: s.title,
       status: s.status,
@@ -113,12 +155,18 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
       conclusion: s.conclusion || '',
       pulpitNotes: s.pulpitNotes || '',
       aiSuggestions: s.aiSuggestions || '',
+      structuredPoints: s.structuredPoints || '[]',
     });
   };
 
   const handleNew = () => {
     setSelectedId(null);
+    setPoints([]);
     setDraft(emptyDraft());
+  };
+
+  const updatePoint = (id: string, patch: Partial<SermonPoint>) => {
+    setPoints((prev) => prev.map((pt) => (pt.id === id ? { ...pt, ...patch } : pt)));
   };
 
   const handleSave = async () => {
@@ -128,8 +176,10 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
     }
     setSaving(true);
     try {
-      const id = await saveSermon(draft, selectedId || undefined);
+      const payload = { ...draft, structuredPoints: JSON.stringify(points) };
+      const id = await saveSermon(payload, selectedId || undefined);
       setSelectedId(id);
+      setDraft(payload);
       showToast('Prédication enregistrée.');
     } catch {
       showToast('Impossible d’enregistrer cette prédication.');
@@ -143,6 +193,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
     try {
       await removeSermon(selectedId);
       setSelectedId(null);
+      setPoints([]);
       setDraft(emptyDraft());
       showToast('Prédication supprimée.');
     } catch {
@@ -227,24 +278,25 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
 
   const pulpitSermon: Sermon = {
     ...draft,
+    structuredPoints: JSON.stringify(points),
     id: selectedId || 'preview',
     ownerId: 'local',
     title: draft.title || 'Aperçu de prédication',
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-5 overflow-x-clip">
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p className="font-sans text-xs uppercase tracking-[0.18em] text-[#8B6D3B] dark:text-[#C4A56E]">
+        <div className="min-w-0">
+          <p className="font-sans text-xs uppercase tracking-[0.18em] text-[var(--app-gold)]">
             Préparation & proclamation
           </p>
-          <h2 className="mt-1 font-serif text-3xl font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
+          <h2 className="mt-1 font-serif text-3xl font-semibold text-[var(--app-ink)]">
             Atelier de prédication
           </h2>
-          <p className="mt-1 text-sm text-[#6B655D] dark:text-[#A39E96]">
-            Structurez vos messages avec l’aide d’un assistant d’étude IA humble, puis prêchez en mode chaire plein écran.
+          <p className="mt-1 text-sm text-[var(--app-ink-muted)]">
+            Structurez vos points avec versets et illustrations, puis prêchez en mode chaire plein écran.
           </p>
         </div>
 
@@ -252,7 +304,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
           <button
             type="button"
             onClick={handleNew}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#DDD6CA] bg-white px-3.5 py-2 text-xs font-medium hover:bg-[#F5F1E9] dark:border-[#303640] dark:bg-[#191C21] dark:hover:bg-[#232831]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:bg-[var(--app-surface-muted)]"
           >
             <Plus className="h-3.5 w-3.5" />
             Nouveau
@@ -260,7 +312,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
           <button
             type="button"
             onClick={() => setAiOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B6D3B]/40 bg-[#FBF6EC] px-3.5 py-2 text-xs font-medium text-[#6F5327] hover:bg-[#F2E7CF] dark:border-[#C4A56E]/35 dark:bg-[#231F17] dark:text-[#DEC28F]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-gold)]/40 bg-[var(--app-surface-muted)] px-3.5 py-2 text-xs font-medium text-[var(--app-gold)] hover:opacity-90"
           >
             <Sparkles className="h-3.5 w-3.5" />
             Assistant IA
@@ -268,7 +320,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
           <button
             type="button"
             onClick={() => setPulpitOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-white hover:bg-[#172E4C] dark:bg-[#7EA6D8] dark:text-[#111316]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--app-accent)] px-4 py-2 text-xs font-medium text-[var(--app-accent-fg)] hover:opacity-90"
           >
             <Presentation className="h-3.5 w-3.5" />
             Mode Chaire
@@ -276,19 +328,43 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-12">
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        {[
+          { label: 'Total', value: kpis.total },
+          { label: 'Prêchées', value: kpis.preached },
+          { label: 'Prêtes', value: kpis.ready },
+          { label: 'Brouillons', value: kpis.drafts },
+          { label: 'Durée moy.', value: `${kpis.avgMin} min` },
+          { label: 'Séries', value: kpis.seriesCount },
+        ].map((item) => (
+          <div
+            key={item.label}
+            className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2.5"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--app-ink-muted)]">
+              {item.label}
+            </p>
+            <p className="mt-0.5 font-serif text-xl font-semibold tabular-nums text-[var(--app-ink)]">
+              {item.value}
+            </p>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid min-w-0 gap-5 lg:grid-cols-12">
         {/* Left: Sermon Library */}
-        <aside className="space-y-3 lg:col-span-3">
+        <aside className="min-w-0 space-y-3 lg:col-span-3">
           <div className="flex flex-wrap gap-1">
             {(['all', 'draft', 'review', 'ready', 'preached'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
                   statusFilter === st
-                    ? 'bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316]'
-                    : 'bg-white text-[#6B655D] hover:bg-[#F2EDE4] dark:bg-[#191C21] dark:text-[#A39E96]'
+                    ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                    : 'border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]'
                 }`}
               >
                 {st === 'all' ? 'Tous' : SERMON_STATUS_LABELS[st]}
@@ -298,7 +374,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
 
           <div className="space-y-2">
             {filtered.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#D6CFC3] bg-white p-5 text-center text-xs text-[#7A746B] dark:border-[#343B46] dark:bg-[#191C21]">
+              <div className="rounded-xl border border-dashed border-[var(--app-border-strong)] bg-[var(--app-surface)] p-5 text-center text-xs text-[var(--app-ink-muted)]">
                 <Mic className="mx-auto mb-2 h-6 w-6 opacity-40" />
                 Aucune prédication dans ce filtre.
               </div>
@@ -308,21 +384,21 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
                   key={s.id}
                   type="button"
                   onClick={() => openSermon(s)}
-                  className={`w-full rounded-xl border p-3.5 text-left transition ${
+                  className={`w-full cursor-pointer rounded-xl border p-3.5 text-left transition ${
                     selectedId === s.id
-                      ? 'border-[#1E3A5F] bg-[#1E3A5F]/6 dark:border-[#7EA6D8] dark:bg-[#7EA6D8]/12'
-                      : 'border-[#E4DFD6] bg-white hover:border-[#C9C1B4] dark:border-[#2A2F38] dark:bg-[#191C21]'
+                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)]'
+                      : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:border-[var(--app-border-strong)]'
                   }`}
                 >
-                  <p className="truncate font-serif text-base font-semibold text-[#1C1917] dark:text-[#F2EFEA]">
+                  <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">
                     {s.title}
                   </p>
-                  <p className="mt-0.5 truncate text-[11px] text-[#8B6D3B] dark:text-[#C4A56E]">
+                  <p className="mt-0.5 truncate text-[11px] text-[var(--app-gold)]">
                     {s.scriptureRef || 'Sans référence'}
                   </p>
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-[#7A746B] dark:text-[#969087]">
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--app-ink-muted)]">
                     <span>{SERMON_STATUS_LABELS[s.status]}</span>
-                    <span>{s.targetMinutes} min</span>
+                    <span className="tabular-nums">{s.targetMinutes} min</span>
                   </div>
                 </button>
               ))
@@ -332,7 +408,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
 
         {/* Center: Editor */}
         <section
-          className={`space-y-4 rounded-2xl border border-[#E4DFD6] bg-white p-5 dark:border-[#2A2F38] dark:bg-[#191C21] sm:p-6 ${
+          className={`min-w-0 space-y-4 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-6 ${
             aiOpen ? 'lg:col-span-5' : 'lg:col-span-9'
           }`}
         >
@@ -530,26 +606,163 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs">
-              <span className="text-[#6B655D] dark:text-[#A39E96]">Illustrations & exemples</span>
-              <textarea
-                rows={4}
-                value={draft.illustrations || ''}
-                onChange={(e) => setDraft({ ...draft, illustrations: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm leading-relaxed dark:border-[#303640] dark:bg-[#111316]"
-              />
-            </label>
-            <label className="block text-xs">
-              <span className="text-[#6B655D] dark:text-[#A39E96]">Applications concrètes</span>
-              <textarea
-                rows={4}
-                value={draft.applications || ''}
-                onChange={(e) => setDraft({ ...draft, applications: e.target.value })}
-                className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] p-3 text-sm leading-relaxed dark:border-[#303640] dark:bg-[#111316]"
-              />
-            </label>
+          {/* Structured Points Builder */}
+          <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-accent)]">
+                  Points structurés ({points.length})
+                </p>
+                <p className="text-[11px] text-[var(--app-ink-muted)]">
+                  Chaque point peut s’appuyer sur un verset et une illustration (biblique ou du quotidien).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPoints((prev) => [...prev, emptyPoint()])}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--app-accent)] px-3 py-1.5 text-xs font-medium text-[var(--app-accent-fg)]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter un point
+              </button>
+            </div>
+
+            {points.length === 0 ? (
+              <p className="py-2 text-center text-xs italic text-[var(--app-ink-muted)]">
+                Ajoutez des points structurés pour afficher chaque idée avec son verset et son illustration en Mode Chaire.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {points.map((pt, idx) => (
+                  <div
+                    key={pt.id}
+                    className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3 sm:p-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--app-gold)]">
+                        Point {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPoints((prev) => prev.filter((item) => item.id !== pt.id))}
+                        className="cursor-pointer rounded p-1 text-[var(--app-ink-muted)] hover:text-rose-600"
+                        aria-label="Supprimer ce point"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={pt.title}
+                      onChange={(e) => updatePoint(pt.id, { title: e.target.value })}
+                      placeholder="Titre du point (ex: Demeurer attaché au cep)"
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm font-medium text-[var(--app-ink)]"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={pt.verseRef}
+                        onChange={(e) => updatePoint(pt.id, { verseRef: e.target.value })}
+                        placeholder="Verset d’appui (ex: Jean 15:5)"
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-1.5 text-xs text-[var(--app-ink)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVersePickerPointId(pt.id);
+                          setVersePickerOpen(true);
+                        }}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)]"
+                      >
+                        <BookOpen className="h-3 w-3" />
+                        Choisir
+                      </button>
+                    </div>
+                    {pt.verseText && (
+                      <textarea
+                        rows={2}
+                        value={pt.verseText}
+                        onChange={(e) => updatePoint(pt.id, { verseText: e.target.value })}
+                        className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-1.5 font-serif text-xs italic text-[var(--app-ink)]"
+                      />
+                    )}
+                    <textarea
+                      rows={3}
+                      value={pt.content}
+                      onChange={(e) => updatePoint(pt.id, { content: e.target.value })}
+                      placeholder="Explication et développement de ce point…"
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--app-ink)]"
+                    />
+                    <div className="space-y-1.5 rounded-lg border border-dashed border-[var(--app-gold)]/40 bg-[var(--app-surface-muted)]/60 p-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--app-gold)]">
+                          <Lightbulb className="h-3 w-3" />
+                          Illustration de ce point
+                        </span>
+                        <div className="inline-flex overflow-hidden rounded-md border border-[var(--app-border)] text-[10px]">
+                          {(['bible', 'quotidien'] as const).map((tp) => (
+                            <button
+                              key={tp}
+                              type="button"
+                              onClick={() => updatePoint(pt.id, { illustrationType: tp })}
+                              className={`cursor-pointer px-2 py-0.5 font-medium ${
+                                pt.illustrationType === tp
+                                  ? 'bg-[var(--app-gold)] text-white'
+                                  : 'bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
+                              }`}
+                            >
+                              {tp === 'bible' ? 'Biblique' : 'Quotidien'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={pt.illustration}
+                        onChange={(e) => updatePoint(pt.id, { illustration: e.target.value })}
+                        placeholder={
+                          pt.illustrationType === 'bible'
+                            ? 'Ex: L’histoire de Pierre marchant sur l’eau…'
+                            : 'Ex: Une image vécue au travail ou en famille…'
+                        }
+                        className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+
+          {/* Standalone Illustrations & Exemples Block */}
+          <div className="space-y-2 rounded-xl border border-[var(--app-gold)]/35 bg-[var(--app-surface-muted)] p-3.5 sm:p-4">
+            <div className="flex items-center gap-1.5">
+              <Lightbulb className="h-4 w-4 text-[var(--app-gold)]" />
+              <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-gold)]">
+                Illustrations & exemples (bloc dédié)
+              </span>
+            </div>
+            <p className="text-[11px] text-[var(--app-ink-muted)]">
+              Rassemblez ici vos anecdotes, métaphores, témoignages et exemples bibliques ou du quotidien.
+            </p>
+            <textarea
+              rows={4}
+              value={draft.illustrations || ''}
+              onChange={(e) => setDraft({ ...draft, illustrations: e.target.value })}
+              placeholder="Notez vos illustrations transversales ou témoignages marquants…"
+              className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-3 text-sm leading-relaxed text-[var(--app-ink)]"
+            />
+          </div>
+
+          <label className="block text-xs">
+            <span className="text-[var(--app-ink-muted)]">Applications concrètes</span>
+            <textarea
+              rows={4}
+              value={draft.applications || ''}
+              onChange={(e) => setDraft({ ...draft, applications: e.target.value })}
+              className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-sm leading-relaxed text-[var(--app-ink)]"
+            />
+          </label>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-xs">
@@ -691,17 +904,32 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
       )}
       <BibleVersePickerModal
         open={versePickerOpen}
-        onClose={() => setVersePickerOpen(false)}
-        title="Insérer un passage dans la prédication"
-        onSelect={(h) =>
-          setDraft((prev) => ({
-            ...prev,
-            scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
-            scriptureText: prev.scriptureText
-              ? `${prev.scriptureText}\n\n${h.reference} — ${h.text}`
-              : `${h.reference} — ${h.text}`,
-          }))
+        onClose={() => {
+          setVersePickerOpen(false);
+          setVersePickerPointId(null);
+        }}
+        title={
+          versePickerPointId
+            ? 'Choisir un verset d’appui pour ce point'
+            : 'Insérer un passage dans la prédication'
         }
+        onSelect={(h) => {
+          if (versePickerPointId) {
+            updatePoint(versePickerPointId, {
+              verseRef: h.reference,
+              verseText: h.text,
+            });
+            setVersePickerPointId(null);
+          } else {
+            setDraft((prev) => ({
+              ...prev,
+              scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
+              scriptureText: prev.scriptureText
+                ? `${prev.scriptureText}\n\n${h.reference} — ${h.text}`
+                : `${h.reference} — ${h.text}`,
+            }));
+          }
+        }}
       />
     </div>
   );

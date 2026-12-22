@@ -27,7 +27,17 @@ import {
 } from 'lucide-react';
 import { MarkdownText } from '../components/MarkdownText';
 import { formatDuration } from '../lib/constants';
-import type { Sermon } from '../lib/types';
+import type { Sermon, SermonPoint } from '../lib/types';
+
+function parseStructuredPoints(raw?: string): SermonPoint[] {
+  if (!raw?.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 type PulpitTheme = 'amber-night' | 'obsidian' | 'alabaster' | 'sepia';
 type PulpitWidth = 'narrow' | 'medium' | 'wide';
@@ -180,6 +190,39 @@ function buildSteps(sermon: Sermon): PulpitStep[] {
       content: sermon.introduction.trim(),
       keyVerses: extractKeyVerses(sermon.introduction),
       wordCount: countWords(sermon.introduction),
+    });
+  }
+
+  // 4b. Structured points (with supporting verse + Bible/daily illustration)
+  const structuredPts = parseStructuredPoints(sermon.structuredPoints);
+  if (structuredPts.length > 0) {
+    structuredPts.forEach((pt, idx) => {
+      const illusLabel =
+        pt.illustrationType === 'bible' ? 'Illustration biblique' : 'Illustration du quotidien';
+      const contentParts = [
+        pt.content?.trim() || '',
+        pt.illustration?.trim() ? `\n\n> **${illusLabel}** — ${pt.illustration.trim()}` : '',
+      ].filter(Boolean);
+      const verses: string[] = [];
+      if (pt.verseRef?.trim()) {
+        verses.push(
+          pt.verseText?.trim()
+            ? `« ${pt.verseText.trim()} » — ${pt.verseRef.trim()}`
+            : pt.verseRef.trim()
+        );
+      }
+      for (const v of extractKeyVerses(contentParts.join('\n'))) {
+        if (!verses.some((x) => x.toLowerCase().includes(v.toLowerCase()))) verses.push(v);
+      }
+      raw.push({
+        id: `spoint-${pt.id || idx}`,
+        kind: 'point',
+        badge: `Point ${idx + 1}`,
+        title: pt.title?.trim() || `Point ${idx + 1}`,
+        content: contentParts.join('\n') || 'Point à développer.',
+        keyVerses: verses.slice(0, 4),
+        wordCount: countWords(contentParts.join(' ')),
+      });
     });
   }
 

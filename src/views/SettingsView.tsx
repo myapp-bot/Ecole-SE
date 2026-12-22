@@ -5,15 +5,22 @@ import {
   AlignLeft,
   Bell,
   Check,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Download,
+  ExternalLink,
+  Globe,
   HardDrive,
   HelpCircle,
   KeyRound,
   Loader2,
   LogIn,
   LogOut,
+  Plus,
   RefreshCw,
+  RotateCcw,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { APP_THEMES, formatBytes, formatFrenchDate, SYNC_MODE_LABELS } from '../lib/constants';
@@ -41,10 +48,16 @@ import {
   type TypoFontFamily,
   type TypoLineHeight,
 } from '../lib/formattingPrefs';
+import {
+  getDefaultMotivationVerses,
+  useMotivationBannerPrefs,
+} from '../lib/motivationVerses';
 import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
 import { MarkdownText } from '../components/MarkdownText';
 import { PWAInstallButton } from '../components/PWAInstallButton';
+import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { BIBLE_DOWNLOAD_FOLDER_URL } from '../lib/mysword';
 import type { ReaderFont, ReaderTheme, SyncMode, UserProfile } from '../lib/types';
 
 interface SettingsViewProps {
@@ -98,6 +111,7 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
     affirmations,
     showToast,
   } = useWorkspace();
+  const { language, setLanguage, t } = useLanguage();
 
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [fontSizeDraft, setFontSizeDraft] = useState<number>(profile?.readerFontSize || 18);
@@ -113,6 +127,7 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
   const [licenseKeyDraft, setLicenseKeyDraft] = useState('');
   const [licenseError, setLicenseError] = useState<string | null>(null);
   const [checkingWorkers, setCheckingWorkers] = useState(false);
+  const [showAdvancedCf, setShowAdvancedCf] = useState(false);
   const [probeResult, setProbeResult] = useState<{
     license: EndpointCheckResult;
     cloud: EndpointCheckResult;
@@ -128,6 +143,11 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
 
   // Global typography customization for notes, analyses & previews
   const [typoPrefs, updateTypoPrefs] = useTypographyPrefs();
+
+  // Motivation verse banner preferences
+  const [versePrefs, updateVersePrefs] = useMotivationBannerPrefs();
+  const [newVerseRef, setNewVerseRef] = useState('');
+  const [newVerseText, setNewVerseText] = useState('');
 
   useEffect(() => {
     if (profile?.displayName) setDisplayName(profile.displayName);
@@ -388,6 +408,72 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
         )}
       </div>
 
+      {/* Language Selector (FR / MG) & Download Resources (Google Drive) */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <section className="app-surface space-y-3 rounded-2xl p-5">
+          <div className="flex items-start gap-2.5">
+            <Globe className="mt-0.5 h-5 w-5 shrink-0 text-[var(--app-accent)]" />
+            <div>
+              <h2 className="font-serif text-xl text-[var(--app-ink)]">{t.common.languageTitle}</h2>
+              <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">{t.common.languageDesc}</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setLanguage('fr');
+                showToast('Langue : Français');
+              }}
+              className={`flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition ${
+                language === 'fr'
+                  ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)] ring-1 ring-[var(--app-accent)]'
+                  : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink)] hover:border-[var(--app-accent)]/50'
+              }`}
+            >
+              <span>🇫🇷</span>
+              <span>{t.common.french}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLanguage('mg');
+                showToast('Fiteny : Malagasy');
+              }}
+              className={`flex min-h-[42px] cursor-pointer items-center justify-center gap-2 rounded-xl border px-3 text-xs font-semibold transition ${
+                language === 'mg'
+                  ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)] ring-1 ring-[var(--app-accent)]'
+                  : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink)] hover:border-[var(--app-accent)]/50'
+              }`}
+            >
+              <span>🇲🇬</span>
+              <span>{t.common.malagasy}</span>
+            </button>
+          </div>
+        </section>
+
+        <section className="app-surface space-y-3 rounded-2xl p-5">
+          <div className="flex items-start gap-2.5">
+            <Download className="mt-0.5 h-5 w-5 shrink-0 text-[var(--app-gold)]" />
+            <div>
+              <h2 className="font-serif text-xl text-[var(--app-ink)]">{t.common.downloadResources}</h2>
+              <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+                {t.common.downloadResourcesDesc}
+              </p>
+            </div>
+          </div>
+          <a
+            href={BIBLE_DOWNLOAD_FOLDER_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="app-accent-btn inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl px-4 text-xs font-semibold"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {t.common.openDrive}
+          </a>
+        </section>
+      </div>
+
       {/* 5 Premium Themes Gallery */}
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <div>
@@ -554,92 +640,110 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
         {/* Cloudflare AppForge V3 panel */}
         {syncMode === 'cloudflare' && (
           <div className="space-y-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
-            <div className="space-y-3 border-b border-[var(--app-border)] pb-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div className="min-w-0 sm:col-span-2">
-                  <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
-                    API Licence & Snapshot AppForge V3
-                  </label>
-                  <input
-                    type="url"
-                    value={licenseUrlDraft}
-                    onChange={(e) => setLicenseUrlDraft(e.target.value)}
-                    placeholder={DEFAULT_CF_LICENSE_URL}
-                    className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
-                    ID Produit (V3)
-                  </label>
-                  <input
-                    type="text"
-                    value={productIdDraft}
-                    onChange={(e) => setProductIdDraft(e.target.value.toUpperCase())}
-                    placeholder={DEFAULT_CF_PRODUCT_ID}
-                    className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 font-mono text-xs text-[var(--app-ink)]"
-                  />
-                </div>
-              </div>
+            {/* Cloudflare technical URLs hidden by default for commercial buyers */}
+            <div className="border-b border-[var(--app-border)] pb-3">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedCf((v) => !v)}
+                className="flex w-full cursor-pointer items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+              >
+                <span>Configuration technique (avancée · réservée à l’administrateur)</span>
+                {showAdvancedCf ? (
+                  <ChevronUp className="h-4 w-4 shrink-0" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 shrink-0" />
+                )}
+              </button>
 
-              <div className="min-w-0">
-                <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
-                  Worker Cloud secondaire (optionnel / hérité)
-                </label>
-                <input
-                  type="url"
-                  value={cloudUrlDraft}
-                  onChange={(e) => setCloudUrlDraft(e.target.value)}
-                  placeholder={DEFAULT_CF_CLOUD_URL}
-                  className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSaveWorkerUrls}
-                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink)]"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  Enregistrer
-                </button>
-                <button
-                  type="button"
-                  disabled={checkingWorkers}
-                  onClick={handleTestWorkers}
-                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-accent)] disabled:opacity-50"
-                >
-                  <Activity className="h-3.5 w-3.5" />
-                  {checkingWorkers ? 'Test en cours…' : 'Tester /health & /v1/config'}
-                </button>
-              </div>
-
-              {probeResult && (
-                <div className="grid grid-cols-1 gap-2 pt-1 text-[11px] sm:grid-cols-2">
-                  {([
-                    ['API Licence V3', probeResult.license],
-                    ['Worker Cloud secondaire', probeResult.cloud],
-                  ] as [string, EndpointCheckResult][]).map(([label, r]) => (
-                    <div
-                      key={label}
-                      className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5"
-                    >
-                      <p className="font-semibold text-[var(--app-ink)]">
-                        {label} ·{' '}
-                        <span
-                          className={
-                            r.reachable
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-amber-600 dark:text-amber-400'
-                          }
-                        >
-                          {r.reachable ? `En ligne (${r.status ?? 'OK'})` : 'Indisponible'}
-                        </span>
-                      </p>
-                      <p className="mt-0.5 break-words text-[var(--app-ink-muted)]">{r.message}</p>
+              {showAdvancedCf && (
+                <div className="mt-3 space-y-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="min-w-0 sm:col-span-2">
+                      <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                        Serveur de licence
+                      </label>
+                      <input
+                        type="url"
+                        value={licenseUrlDraft}
+                        onChange={(e) => setLicenseUrlDraft(e.target.value)}
+                        placeholder={DEFAULT_CF_LICENSE_URL}
+                        className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
+                      />
                     </div>
-                  ))}
+                    <div className="min-w-0">
+                      <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                        ID Produit
+                      </label>
+                      <input
+                        type="text"
+                        value={productIdDraft}
+                        onChange={(e) => setProductIdDraft(e.target.value.toUpperCase())}
+                        placeholder={DEFAULT_CF_PRODUCT_ID}
+                        className="min-h-[40px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 font-mono text-xs text-[var(--app-ink)]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
+                      Serveur secondaire (optionnel)
+                    </label>
+                    <input
+                      type="url"
+                      value={cloudUrlDraft}
+                      onChange={(e) => setCloudUrlDraft(e.target.value)}
+                      placeholder={DEFAULT_CF_CLOUD_URL}
+                      className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs text-[var(--app-ink)]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveWorkerUrls}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-ink)]"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Enregistrer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={checkingWorkers}
+                      onClick={handleTestWorkers}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 text-xs font-medium text-[var(--app-accent)] disabled:opacity-50"
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      {checkingWorkers ? 'Test en cours…' : 'Tester la connexion'}
+                    </button>
+                  </div>
+
+                  {probeResult && (
+                    <div className="grid grid-cols-1 gap-2 pt-1 text-[11px] sm:grid-cols-2">
+                      {([
+                        ['Serveur principal', probeResult.license],
+                        ['Serveur secondaire', probeResult.cloud],
+                      ] as [string, EndpointCheckResult][]).map(([label, r]) => (
+                        <div
+                          key={label}
+                          className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5"
+                        >
+                          <p className="font-semibold text-[var(--app-ink)]">
+                            {label} ·{' '}
+                            <span
+                              className={
+                                r.reachable
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                              }
+                            >
+                              {r.reachable ? `En ligne (${r.status ?? 'OK'})` : 'Indisponible'}
+                            </span>
+                          </p>
+                          <p className="mt-0.5 break-words text-[var(--app-ink-muted)]">{r.message}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1122,6 +1226,160 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
               }}
               className="mt-2 w-full accent-[var(--app-accent)]"
             />
+          </div>
+        </div>
+      </section>
+
+      {/* Motivation Verse Scrolling Banner */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-2xl text-[var(--app-ink)]">
+              Versets d’encouragement défilants
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+              Bandeau motivant affiché en haut de chaque section (hors lecture biblique). Personnalisez vos versets et le mode de défilement.
+            </p>
+          </div>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--app-ink)]">
+            <input
+              type="checkbox"
+              checked={versePrefs.enabled}
+              onChange={(e) => updateVersePrefs({ ...versePrefs, enabled: e.target.checked })}
+              className="accent-[var(--app-accent)]"
+            />
+            <span>Afficher le bandeau</span>
+          </label>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <p className="mb-1.5 text-xs font-medium text-[var(--app-ink-muted)]">Mode d’animation</p>
+            <div className="flex gap-2">
+              {([
+                ['rotate', 'Rotation douce'],
+                ['marquee', 'Défilement continu'],
+              ] as const).map(([modeId, label]) => (
+                <button
+                  key={modeId}
+                  type="button"
+                  onClick={() => updateVersePrefs({ ...versePrefs, mode: modeId })}
+                  className={`flex-1 cursor-pointer rounded-lg border px-3 py-2 text-xs font-medium transition ${
+                    versePrefs.mode === modeId
+                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                      : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--app-ink-muted)] tabular-nums">
+              Intervalle / vitesse ({versePrefs.intervalSec} s)
+            </label>
+            <input
+              type="range"
+              min={4}
+              max={60}
+              value={versePrefs.intervalSec}
+              onChange={(e) =>
+                updateVersePrefs({ ...versePrefs, intervalSec: Number(e.target.value) })
+              }
+              className="mt-2 w-full accent-[var(--app-accent)]"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-[var(--app-ink-muted)]">
+              Mes versets ({versePrefs.verses.length})
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                updateVersePrefs({ ...versePrefs, verses: getDefaultMotivationVerses() });
+                showToast('Versets par défaut restaurés.');
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Restaurer
+            </button>
+          </div>
+
+          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+            {versePrefs.verses.map((v) => (
+              <div
+                key={v.id}
+                className="flex items-start justify-between gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-serif italic text-[var(--app-ink)]">« {v.text} »</p>
+                  <p className="mt-0.5 text-[11px] font-medium text-[var(--app-gold)]">{v.reference}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const remaining = versePrefs.verses.filter((item) => item.id !== v.id);
+                    if (remaining.length === 0) {
+                      showToast('Gardez au moins un verset ou désactivez le bandeau.');
+                      return;
+                    }
+                    updateVersePrefs({ ...versePrefs, verses: remaining });
+                  }}
+                  aria-label="Retirer ce verset"
+                  className="shrink-0 cursor-pointer p-1 text-[var(--app-ink-muted)] hover:text-rose-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid gap-2 pt-1 sm:grid-cols-12">
+            <input
+              type="text"
+              value={newVerseRef}
+              onChange={(e) => setNewVerseRef(e.target.value)}
+              placeholder="Réf. (ex: Psaume 23:1)"
+              className="min-h-[38px] rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)] sm:col-span-4"
+            />
+            <input
+              type="text"
+              value={newVerseText}
+              onChange={(e) => setNewVerseText(e.target.value)}
+              placeholder="Texte du verset encourageant…"
+              className="min-h-[38px] rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)] sm:col-span-6"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!newVerseText.trim()) {
+                  showToast('Saisissez le texte du verset.');
+                  return;
+                }
+                const next = [
+                  ...versePrefs.verses,
+                  {
+                    id: `custom-${Date.now()}`,
+                    reference: newVerseRef.trim() || 'Parole',
+                    text: newVerseText.trim(),
+                  },
+                ];
+                updateVersePrefs({ ...versePrefs, verses: next });
+                setNewVerseRef('');
+                setNewVerseText('');
+                showToast('Verset ajouté au bandeau.');
+              }}
+              className="app-accent-btn inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 rounded-lg px-3 text-xs font-medium sm:col-span-2"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Ajouter
+            </button>
           </div>
         </div>
       </section>
