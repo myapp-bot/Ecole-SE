@@ -114,6 +114,26 @@ export default defineConfig(() => {
           }
         },
       },
+      // Exclude unused uploaded assets (old MG65 dump & dev screenshots) from production dist/
+      // to keep standalone Capacitor APK builds leaner while preserving originals in public/.
+      {
+        name: 'prune-unused-aistudio-assets',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const dir = path.resolve(__dirname, 'dist/assets/aistudio');
+          if (!fs.existsSync(dir)) {
+            return;
+          }
+          for (const entry of fs.readdirSync(dir)) {
+            if (/^Screenshot_.*\.png$/i.test(entry) || /^Bible_MG65.*\.json$/i.test(entry)) {
+              fs.rmSync(path.join(dir, entry), {force: true});
+            }
+          }
+        },
+      },
     ],
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.

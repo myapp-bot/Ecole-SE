@@ -353,6 +353,46 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "title", "statement", "kind", "category", "dailyTarget", "todayCount", "todayDate", "totalCount", "streakDays", "createdAt", "updatedAt"]
+    },
+    "ReadingPlanState": {
+      "title": "Reading Plan State",
+      "description": "Cloud-synced reading plan progress, streak dates, and custom/AI plan metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 400 },
+        "durationDays": { "type": "number" },
+        "isCustom": { "type": "boolean" },
+        "isAiGenerated": { "type": "boolean" },
+        "themeId": { "type": "string", "maxLength": 60 },
+        "customBookNumber": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "completedDays": { "type": "array", "description": "Completed day numbers (max 366)." },
+        "checkDates": { "type": "array", "description": "ISO dates YYYY-MM-DD for streak (max 366)." },
+        "days": { "type": "array", "description": "Day entries for AI-generated plans (max 31)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planId", "name", "durationDays", "isActive", "completedDays", "createdAt", "updatedAt"]
+    },
+    "ReadingPlanNote": {
+      "title": "Reading Plan Day Note",
+      "description": "Personal reflection note, answers, and optional AI feedback for a reading plan day.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "day": { "type": "number" },
+        "note": { "type": "string", "maxLength": 4000 },
+        "answers": { "type": "array", "description": "User reflection answers (max 6)." },
+        "feedbacks": { "type": "array", "description": "AI review feedbacks per question (max 6)." },
+        "encouragement": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "planId", "day", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -423,6 +463,14 @@
     "/users/{userId}/affirmations/{affirmationId}": {
       "schema": { "$ref": "#/entities/Affirmation" },
       "description": "Affirmations, declarations, and visualizations with daily counters linked to other resources."
+    },
+    "/users/{userId}/readingPlans/{planId}": {
+      "schema": { "$ref": "#/entities/ReadingPlanState" },
+      "description": "Synced reading plan progress, streak dates, and custom/AI plans owned by userId."
+    },
+    "/users/{userId}/readingPlanNotes/{noteId}": {
+      "schema": { "$ref": "#/entities/ReadingPlanNote" },
+      "description": "Synced day notes, reflection answers, and AI feedback owned by userId."
     }
   }
 }

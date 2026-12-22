@@ -30,6 +30,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { useLanguage } from './context/LanguageContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
+import { getPresetReadingPlans, loadReadingPlanProgress } from './lib/readingPlans';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
 import { BibleView, type BibleJumpTarget } from './views/BibleView';
@@ -98,6 +99,10 @@ function AppShell() {
   const [bibleJump, setBibleJump] = useState<BibleJumpTarget | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [readingReminderBanner, setReadingReminderBanner] = useState<{
+    planName: string;
+    time: string;
+  } | null>(null);
   const lastReminderKeyRef = useRef<string>('');
   const bibleBackInterceptorRef = useRef<(() => boolean) | null>(null);
   const mobileMenuOpenRef = useRef(false);
@@ -214,16 +219,18 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Gentle local reminder notification check
+  // Gentle local reminder notification & in-app reading reminder check
   useEffect(() => {
-    if (!profile || typeof Notification === 'undefined' || Notification.permission !== 'granted') {
-      return;
-    }
-    const timer = window.setInterval(() => {
+    if (!profile) return;
+    const checkReminders = () => {
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
       const dayKey = now.toISOString().slice(0, 10);
-      const fire = (id: string, body: string) => {
+      const canNotify =
+        typeof Notification !== 'undefined' && Notification.permission === 'granted';
+
+      const fireNative = (id: string, body: string) => {
+        if (!canNotify) return;
         const key = `${dayKey}-${id}-${hhmm}`;
         if (lastReminderKeyRef.current === key) return;
         lastReminderKeyRef.current = key;
@@ -231,15 +238,38 @@ function AppShell() {
       };
 
       if (profile.reminderPrayerEnabled && profile.reminderPrayerTime === hhmm) {
-        fire('prayer', 'C’est l’heure de votre temps de prière quotidien.');
+        fireNative('prayer', 'C’est l’heure de votre temps de prière quotidien.');
       }
       if (profile.reminderReadingEnabled && profile.reminderReadingTime === hhmm) {
-        fire('reading', 'Prenez un moment calme pour votre lecture biblique ou votre étude.');
+        const stored = loadReadingPlanProgress();
+        const all = [...getPresetReadingPlans(), ...stored.customPlans];
+        const active = all.find((p) => p.id === stored.activePlanId) || all[0];
+        const planName = active?.name || 'votre plan de lecture';
+        const seenKey = `${dayKey}-${hhmm}`;
+        let alreadyShown = false;
+        try {
+          alreadyShown = localStorage.getItem('ese_last_reading_reminder_v1') === seenKey;
+          if (!alreadyShown) {
+            localStorage.setItem('ese_last_reading_reminder_v1', seenKey);
+          }
+        } catch {
+          // ignore
+        }
+        if (!alreadyShown) {
+          setReadingReminderBanner({ planName, time: hhmm });
+          fireNative(
+            'reading',
+            `C’est l’heure de votre lecture quotidienne : « ${planName} ».`
+          );
+        }
       }
       if (profile.reminderGratitudeEnabled && profile.reminderGratitudeTime === hhmm) {
-        fire('gratitude', 'Notez une reconnaissance dans votre journal de gratitude.');
+        fireNative('gratitude', 'Notez une reconnaissance dans votre journal de gratitude.');
       }
-    }, 30000);
+    };
+
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 30000);
     return () => window.clearInterval(timer);
   }, [profile]);
 
@@ -450,6 +480,39 @@ function AppShell() {
 
         <OfflineIndicator />
 
+        {readingReminderBanner && (
+          <div className="mx-auto mt-3 w-full max-w-[1240px] px-3.5 sm:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5C9A2] bg-[#FCF7ED] px-4 py-2.5 text-xs text-[#2C2318] shadow-xs dark:border-[#5D4830] dark:bg-[#1E1913] dark:text-[#F0E6D8]">
+              <p className="min-w-0 flex-1">
+                <strong className="font-semibold text-[#9A4D0D] dark:text-[#E5B076]">
+                  Rappel {readingReminderBanner.time} :
+                </strong>{' '}
+                prenez un moment calme pour votre lecture « {readingReminderBanner.planName} ».
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReadingReminderBanner(null);
+                    handleNavigate('readingPlans');
+                  }}
+                  className="cursor-pointer rounded-lg bg-[#9A4D0D] px-3 py-1 font-semibold text-white hover:bg-[#7F3F09]"
+                >
+                  Ouvrir mon plan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReadingReminderBanner(null)}
+                  aria-label="Fermer le rappel"
+                  className="cursor-pointer rounded-md p-1 text-[#7A6144] hover:bg-black/5 dark:text-[#C5B096]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         <main className="mx-auto w-full min-w-0 max-w-[1240px] flex-1 overflow-x-clip px-3.5 pt-4 pb-24 sm:px-8 sm:pt-5 lg:pb-10">
           {section !== 'bible' && (
             <div className="mb-4">
@@ -480,9 +543,9 @@ function AppShell() {
               )}
               {section === 'readingPlans' && (
                 <ReadingPlansView
-                  onOpenPassage={(bookNumber, chapter) => {
+                  onOpenPassage={(bookNumber, chapter, verse) => {
                     setPrevSection('readingPlans');
-                    setBibleJump({ bookNumber, chapter });
+                    setBibleJump({ bookNumber, chapter, verse });
                     setSection('bible');
                     pushHistory('bible');
                   }}

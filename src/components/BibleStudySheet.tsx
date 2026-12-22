@@ -1,21 +1,70 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Clock,
   HeartHandshake,
+  Lightbulb,
+  Link2,
   Loader2,
   MapPin,
   MessageCircle,
   RefreshCw,
   Send,
   Sparkles,
+  Target,
   User,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { apiUrl } from '../lib/api';
+import { SpeakButton } from './SpeakButton';
+
+export interface StudyTitleExplanation {
+  title: string;
+  explanation: string;
+}
+
+export interface StudyCharacter {
+  name: string;
+  role: string;
+  description: string;
+}
+
+export interface StudyTimelineItem {
+  label: string;
+  description: string;
+}
+
+export interface StudyPlace {
+  name: string;
+  description: string;
+}
+
+export interface StudyRelatedPassage {
+  reference: string;
+  bookName: string;
+  chapter: number;
+  verse: number;
+  note: string;
+}
+
+export interface StudyReflectionQuestion {
+  question: string;
+  hint?: string;
+}
 
 export interface BibleStudyData {
   summary: string;
   deepStudy: string;
+  whatYouMightMiss?: StudyTitleExplanation[];
+  teachings?: StudyTitleExplanation[];
+  characters?: StudyCharacter[];
+  timeline?: StudyTimelineItem[];
+  places?: StudyPlace[];
+  relatedPassages?: StudyRelatedPassage[];
+  liveIt?: string[];
+  prayerFocus?: string;
+  personalWord?: string;
+  reflectionQuestions?: StudyReflectionQuestion[];
   who: string[];
   where: string[];
   themes: string[];
@@ -29,11 +78,16 @@ interface BibleStudySheetProps {
   reference: string;
   passageText?: string;
   stepNumber?: number;
+  planTheme?: string;
+  planFocus?: string;
+  defaultMode?: 'summary' | 'deep';
   onJumpReference?: (ref: string) => void;
+  onJumpTarget?: (bookName: string, chapter: number, verse: number, label?: string) => void;
+  onStudyLoaded?: (study: BibleStudyData | null, lang: 'fr' | 'mg' | 'en') => void;
   compact?: boolean;
 }
 
-const CACHE_KEY = 'ese_bible_study_cache_v1';
+const CACHE_KEY = 'ese_bible_study_cache_v2';
 
 function readCache(key: string): BibleStudyData | null {
   try {
@@ -51,12 +105,11 @@ function writeCache(key: string, value: BibleStudyData): void {
     const raw = localStorage.getItem(CACHE_KEY);
     const map = raw ? (JSON.parse(raw) as Record<string, BibleStudyData>) : {};
     map[key] = { ...value, generatedAt: Date.now() };
-    // Keep at most 40 recent studies so localStorage stays lean
     const keys = Object.keys(map);
-    if (keys.length > 40) {
+    if (keys.length > 30) {
       keys
         .sort((a, b) => (map[a].generatedAt || 0) - (map[b].generatedAt || 0))
-        .slice(0, keys.length - 40)
+        .slice(0, keys.length - 30)
         .forEach((k) => delete map[k]);
     }
     localStorage.setItem(CACHE_KEY, JSON.stringify(map));
@@ -69,12 +122,17 @@ export function BibleStudySheet({
   reference,
   passageText = '',
   stepNumber = 2,
+  planTheme = '',
+  planFocus = '',
+  defaultMode = 'summary',
   onJumpReference,
+  onJumpTarget,
+  onStudyLoaded,
   compact = false,
 }: BibleStudySheetProps) {
   const { language: appLang } = useLanguage();
   const [lang, setLang] = useState<'fr' | 'mg' | 'en'>(appLang === 'mg' ? 'mg' : 'fr');
-  const [mode, setMode] = useState<'summary' | 'deep'>('summary');
+  const [mode, setMode] = useState<'summary' | 'deep'>(defaultMode);
   const [study, setStudy] = useState<BibleStudyData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -84,8 +142,17 @@ export function BibleStudySheet({
   const [question, setQuestion] = useState('');
   const [qaLoading, setQaLoading] = useState(false);
   const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
+  const reqIdRef = useRef(0);
 
-  const cacheKey = `${reference.trim().toLowerCase()}__${lang}`;
+  const themeSlug = planTheme.trim().toLowerCase().slice(0, 40);
+  const cacheKey = `${reference.trim().toLowerCase()}__${lang}${themeSlug ? `__${themeSlug}` : ''}`;
+
+  const emitLoaded = useCallback(
+    (data: BibleStudyData | null) => {
+      onStudyLoaded?.(data, lang);
+    },
+    [onStudyLoaded, lang]
+  );
 
   const fetchStudy = useCallback(
     async (force = false) => {
@@ -94,11 +161,14 @@ export function BibleStudySheet({
         const cached = readCache(cacheKey);
         if (cached) {
           setStudy(cached);
+          emitLoaded(cached);
           setError('');
           return;
         }
       }
 
+      const reqId = ++reqIdRef.current;
+      const targetKey = cacheKey;
       setLoading(true);
       setError('');
       try {
@@ -110,6 +180,8 @@ export function BibleStudySheet({
             passageText: passageText.slice(0, 8000),
             mode,
             language: lang,
+            planTheme: planTheme || undefined,
+            planFocus: planFocus || undefined,
           }),
         });
         const data = await res.json();
@@ -119,6 +191,18 @@ export function BibleStudySheet({
         const next: BibleStudyData = {
           summary: data.summary || '',
           deepStudy: data.deepStudy || '',
+          whatYouMightMiss: Array.isArray(data.whatYouMightMiss) ? data.whatYouMightMiss : [],
+          teachings: Array.isArray(data.teachings) ? data.teachings : [],
+          characters: Array.isArray(data.characters) ? data.characters : [],
+          timeline: Array.isArray(data.timeline) ? data.timeline : [],
+          places: Array.isArray(data.places) ? data.places : [],
+          relatedPassages: Array.isArray(data.relatedPassages) ? data.relatedPassages : [],
+          liveIt: Array.isArray(data.liveIt) ? data.liveIt : [],
+          prayerFocus: data.prayerFocus || data.prayer || '',
+          personalWord: data.personalWord || '',
+          reflectionQuestions: Array.isArray(data.reflectionQuestions)
+            ? data.reflectionQuestions
+            : [],
           who: Array.isArray(data.who) ? data.who : [],
           where: Array.isArray(data.where) ? data.where : [],
           themes: Array.isArray(data.themes) ? data.themes : [],
@@ -126,28 +210,37 @@ export function BibleStudySheet({
           application: data.application || '',
           prayer: data.prayer || '',
         };
-        setStudy(next);
-        writeCache(cacheKey, next);
+        writeCache(targetKey, next);
+        if (reqId === reqIdRef.current) {
+          setStudy(next);
+          emitLoaded(next);
+        }
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Connexion requise pour générer cette étude biblique (elle sera ensuite conservée hors ligne).'
-        );
+        if (reqId === reqIdRef.current) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Connexion requise pour générer cette étude biblique (elle sera ensuite conservée hors ligne).'
+          );
+        }
       } finally {
-        setLoading(false);
+        if (reqId === reqIdRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [reference, passageText, mode, lang, cacheKey]
+    [reference, passageText, mode, lang, planTheme, planFocus, cacheKey, emitLoaded]
   );
 
   useEffect(() => {
     const cached = readCache(cacheKey);
     if (cached) {
       setStudy(cached);
+      emitLoaded(cached);
       setError('');
     } else {
       setStudy(null);
+      emitLoaded(null);
       fetchStudy(false);
     }
     setQaHistory([]);
@@ -190,6 +283,67 @@ export function BibleStudySheet({
     }
   };
 
+  const canJump = Boolean(onJumpTarget || onJumpReference);
+
+  const handleOpenRelated = (rp: StudyRelatedPassage) => {
+    if (onJumpTarget) {
+      onJumpTarget(rp.bookName, rp.chapter, rp.verse, rp.reference);
+    } else if (onJumpReference) {
+      onJumpReference(rp.reference);
+    }
+  };
+
+  const hasDeepSections = Boolean(
+    study &&
+      ((study.whatYouMightMiss && study.whatYouMightMiss.length > 0) ||
+        (study.teachings && study.teachings.length > 0) ||
+        (study.characters && study.characters.length > 0) ||
+        (study.timeline && study.timeline.length > 0) ||
+        (study.places && study.places.length > 0) ||
+        (study.relatedPassages && study.relatedPassages.length > 0) ||
+        (study.liveIt && study.liveIt.length > 0))
+  );
+
+  const labels = {
+    stepTitle:
+      lang === 'fr'
+        ? 'Comprendre ce passage'
+        : lang === 'mg'
+          ? 'Fahatakarana ity andalan-teny ity'
+          : 'Understand this passage',
+    refresh: lang === 'fr' ? 'Actualiser' : lang === 'mg' ? 'Havaozina' : 'Refresh',
+    subtitle:
+      lang === 'fr'
+        ? `Résumé, éclairages, personnages, chronologie et passages liés (${reference}).`
+        : lang === 'mg'
+          ? `Famintinana, fanazavana, olona, filaharana ary andininy mifandraika (${reference}).`
+          : `Summary, insights, characters, timeline & cross-references (${reference}).`,
+    summary: lang === 'fr' ? 'Résumé' : lang === 'mg' ? 'Famintinana' : 'Summary',
+    deep: lang === 'fr' ? 'Étude approfondie' : lang === 'mg' ? 'Fandalinana lalina' : 'Deep Study',
+    miss:
+      lang === 'fr'
+        ? 'Ce que vous pourriez manquer'
+        : lang === 'mg'
+          ? 'Zavatra mety tsy ho voamarika'
+          : 'What you might miss',
+    teachings:
+      lang === 'fr'
+        ? 'Ce que ce chapitre enseigne'
+        : lang === 'mg'
+          ? 'Ny fampianaran’ity toko ity'
+          : 'What this chapter teaches',
+    characters: lang === 'fr' ? 'Personnages' : lang === 'mg' ? 'Olona voatonona' : 'Characters',
+    timeline: lang === 'fr' ? 'Chronologie' : lang === 'mg' ? 'Filaharan-javatra' : 'Timeline',
+    places: lang === 'fr' ? 'Lieux' : lang === 'mg' ? 'Toerana' : 'Places',
+    related:
+      lang === 'fr'
+        ? 'Passages liés'
+        : lang === 'mg'
+          ? 'Andininy mifandraika'
+          : 'Related passages',
+    liveIt: lang === 'fr' ? 'Le vivre' : lang === 'mg' ? 'Fampiharana' : 'Live it',
+  };
+
   return (
     <div className="min-w-0 max-w-full space-y-3">
       {/* Numbered Section Header */}
@@ -200,30 +354,20 @@ export function BibleStudySheet({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-serif text-lg font-bold text-[var(--app-ink)] sm:text-xl">
-              {lang === 'fr'
-                ? 'Comprendre ce passage'
-                : lang === 'mg'
-                  ? 'Fahatakarana ity andalan-teny ity'
-                  : 'Understand this passage'}
+              {labels.stepTitle}
             </h3>
             <button
               type="button"
               onClick={() => fetchStudy(true)}
               disabled={loading}
-              title={lang === 'fr' ? 'Régénérer' : lang === 'mg' ? 'Havaozina' : 'Regenerate'}
+              title={labels.refresh}
               className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1 text-[10px] font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)] disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
-              {lang === 'fr' ? 'Actualiser' : lang === 'mg' ? 'Havaozina' : 'Refresh'}
+              {labels.refresh}
             </button>
           </div>
-          <p className="text-xs text-[var(--app-ink-muted)]">
-            {lang === 'fr'
-              ? `Résumé, qui et où — et recherche approfondie (${reference}).`
-              : lang === 'mg'
-                ? `Famintinana, iza sy aiza — ary fandalinana lalina (${reference}).`
-                : `Summary, who & where — and in-depth study (${reference}).`}
-          </p>
+          <p className="text-xs text-[var(--app-ink-muted)]">{labels.subtitle}</p>
         </div>
       </div>
 
@@ -233,42 +377,23 @@ export function BibleStudySheet({
           compact ? 'p-3.5' : 'p-4 sm:p-5'
         }`}
       >
-        {/* Language & Mode Pills */}
+        {/* Language & Mode Switcher */}
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-full bg-black/5 p-0.5 text-xs dark:bg-white/10">
-            <button
-              type="button"
-              onClick={() => setLang('fr')}
-              className={`cursor-pointer rounded-full px-3 py-1 font-semibold transition ${
-                lang === 'fr'
-                  ? 'bg-white text-[#9A4D0D] shadow-xs dark:bg-[#2F261C] dark:text-[#E5B076]'
-                  : 'text-[#6B5A45] dark:text-[#BBA78E]'
-              }`}
-            >
-              Français
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('mg')}
-              className={`cursor-pointer rounded-full px-3 py-1 font-semibold transition ${
-                lang === 'mg'
-                  ? 'bg-white text-[#9A4D0D] shadow-xs dark:bg-[#2F261C] dark:text-[#E5B076]'
-                  : 'text-[#6B5A45] dark:text-[#BBA78E]'
-              }`}
-            >
-              Malagasy
-            </button>
-            <button
-              type="button"
-              onClick={() => setLang('en')}
-              className={`cursor-pointer rounded-full px-3 py-1 font-semibold transition ${
-                lang === 'en'
-                  ? 'bg-white text-[#9A4D0D] shadow-xs dark:bg-[#2F261C] dark:text-[#E5B076]'
-                  : 'text-[#6B5A45] dark:text-[#BBA78E]'
-              }`}
-            >
-              English
-            </button>
+            {(['fr', 'mg', 'en'] as const).map((code) => (
+              <button
+                key={code}
+                type="button"
+                onClick={() => setLang(code)}
+                className={`cursor-pointer rounded-full px-3 py-1 font-semibold transition ${
+                  lang === code
+                    ? 'bg-white text-[#9A4D0D] shadow-xs dark:bg-[#2F261C] dark:text-[#E5B076]'
+                    : 'text-[#6B5A45] dark:text-[#BBA78E]'
+                }`}
+              >
+                {code === 'fr' ? 'Français' : code === 'mg' ? 'Malagasy' : 'English'}
+              </button>
+            ))}
           </div>
 
           <div className="inline-flex flex-wrap gap-1.5 text-xs">
@@ -281,7 +406,7 @@ export function BibleStudySheet({
                   : 'border border-[#DEC49E] bg-white/70 text-[#5C4630] dark:border-[#5A442B] dark:bg-white/5 dark:text-[#DECBB3]'
               }`}
             >
-              {lang === 'fr' ? 'Résumé' : 'Summary'}
+              {labels.summary}
             </button>
             <button
               type="button"
@@ -292,9 +417,19 @@ export function BibleStudySheet({
                   : 'border border-[#DEC49E] bg-white/70 text-[#5C4630] dark:border-[#5A442B] dark:bg-white/5 dark:text-[#DECBB3]'
               }`}
             >
-              {lang === 'fr' ? 'Étude approfondie' : 'Deep Study'}
+              {labels.deep}
             </button>
           </div>
+
+          {study && (
+            <SpeakButton
+              text={mode === 'summary' ? study.summary : study.deepStudy || study.summary}
+              language={lang}
+              label={lang === 'fr' ? 'Écouter' : lang === 'mg' ? 'Henoy' : 'Listen'}
+              stopLabel={lang === 'fr' ? 'Arrêter' : lang === 'mg' ? 'Ajanony' : 'Stop'}
+              className="ml-auto"
+            />
+          )}
         </div>
 
         {/* Loading / Error / Study Content */}
@@ -303,8 +438,10 @@ export function BibleStudySheet({
             <Loader2 className="h-5 w-5 animate-spin text-[#9A4D0D]" />
             <span>
               {lang === 'fr'
-                ? 'Préparation de l’étude et mise en cache hors ligne…'
-                : 'Preparing study guide and caching offline…'}
+                ? 'Préparation de l’étude approfondie et mise en cache hors ligne…'
+                : lang === 'mg'
+                  ? 'Fanomanana ny fandalinana lalina sy fitahirizana tsy mila aterineto…'
+                  : 'Preparing deep study guide and caching offline…'}
             </span>
           </div>
         ) : error && !study ? (
@@ -319,9 +456,9 @@ export function BibleStudySheet({
             </button>
           </div>
         ) : study ? (
-          <div className="space-y-4">
-            {/* Body Copy */}
-            <div className="space-y-2.5 text-[14.5px] leading-[1.68] text-[#2C2318] dark:text-[#EFE5D7]">
+          <div className="space-y-5">
+            {/* Lead Summary / Deep Overview */}
+            <div className="space-y-2.5 text-[14.5px] leading-[1.7] text-[#2C2318] dark:text-[#EFE5D7]">
               {(mode === 'summary' ? study.summary : study.deepStudy || study.summary)
                 .split(/\n+/)
                 .filter(Boolean)
@@ -330,110 +467,312 @@ export function BibleStudySheet({
                 ))}
             </div>
 
-            {/* QUI (People) */}
-            {study.who.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
-                  <User className="h-3.5 w-3.5 text-[#3B82A6]" />
-                  {lang === 'fr' ? 'Qui' : 'Who'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {study.who.map((item) => (
-                    <span
-                      key={item}
-                      className="rounded-full border border-[#D89B5B] bg-white px-3 py-1 text-xs font-medium text-[#7A3F0B] dark:border-[#8C6132] dark:bg-[#2A2218] dark:text-[#F0C896]"
-                    >
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+            {/* DEEP MODE: Full structured Ethan-style parcours */}
+            {mode === 'deep' && hasDeepSections ? (
+              <div className="space-y-5 border-t border-[#E5C9A2] pt-4 dark:border-[#5D4830]">
+                {/* Ce que vous pourriez manquer */}
+                {study.whatYouMightMiss && study.whatYouMightMiss.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[#9A4D0D] dark:text-[#E5B076]">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {labels.miss}
+                    </h4>
+                    <div className="space-y-2.5">
+                      {study.whatYouMightMiss.map((item, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl border border-[#E5C9A2] bg-white/85 p-3 dark:border-[#5D4830] dark:bg-white/5"
+                        >
+                          <p className="text-xs font-bold text-[#6E3608] dark:text-[#F0C896]">
+                            {item.title}
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#3A2F22] dark:text-[#E7DAC8]">
+                            {item.explanation}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-            {/* OÙ (Places) */}
-            {study.where.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
-                  <MapPin className="h-3.5 w-3.5 text-[#C4532A]" />
-                  {lang === 'fr' ? 'Où' : 'Where'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {study.where.map((item) => (
-                    <span
-                      key={item}
-                      className="rounded-full border border-[#C9A878] bg-white/80 px-3 py-1 text-xs font-medium text-[#5A4228] dark:border-[#6F5434] dark:bg-[#2A2218] dark:text-[#E5CCA8]"
-                    >
-                      {item}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+                {/* Ce que ce chapitre enseigne */}
+                {study.teachings && study.teachings.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[#9A4D0D] dark:text-[#E5B076]">
+                      <Lightbulb className="h-3.5 w-3.5" />
+                      {labels.teachings}
+                    </h4>
+                    <div className="space-y-2.5">
+                      {study.teachings.map((item, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl border border-[#E5C9A2] bg-white/85 p-3 dark:border-[#5D4830] dark:bg-white/5"
+                        >
+                          <p className="text-xs font-bold text-[#2C2318] dark:text-[#F5EBDC]">
+                            {item.title}
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#3A2F22] dark:text-[#E7DAC8]">
+                            {item.explanation}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-            {/* THÈMES */}
-            {study.themes.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
-                  <Sparkles className="h-3.5 w-3.5 text-[#9A4D0D]" />
-                  {lang === 'fr' ? 'Thèmes' : 'Themes'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {study.themes.map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-lg bg-[#9A4D0D]/10 px-2.5 py-1 text-[11px] font-semibold text-[#7A3F0B] dark:bg-[#9A4D0D]/25 dark:text-[#F0C896]"
-                    >
-                      {t}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
+                {/* Personnages */}
+                {study.characters && study.characters.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[#3B6D8C] dark:text-[#8DC4E6]">
+                      <User className="h-3.5 w-3.5" />
+                      {labels.characters}
+                    </h4>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {study.characters.map((ch, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl border border-[#D4E2EB] bg-white/90 p-3 dark:border-[#394D5C] dark:bg-white/5"
+                        >
+                          <p className="text-xs font-bold text-[#1E3A5F] dark:text-[#BCE0F5]">
+                            {ch.name}{' '}
+                            {ch.role && (
+                              <span className="font-normal text-[#6B5A45] dark:text-[#BCA992]">
+                                — {ch.role}
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#3A2F22] dark:text-[#E7DAC8]">
+                            {ch.description}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-            {/* VERSETS CLÉS */}
-            {study.keyVerses.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
-                  <BookOpen className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-                  {lang === 'fr' ? 'Versets clés parallèles' : 'Key Cross-References'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {study.keyVerses.map((ref) => (
-                    <button
-                      key={ref}
-                      type="button"
-                      onClick={() => onJumpReference?.(ref)}
-                      disabled={!onJumpReference}
-                      className="cursor-pointer rounded-full border border-[var(--app-accent)]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--app-accent)] hover:bg-[var(--app-accent-soft)] disabled:cursor-default dark:bg-[#2A2218]"
-                    >
-                      {ref}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+                {/* Chronologie */}
+                {study.timeline && study.timeline.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
+                      <Clock className="h-3.5 w-3.5" />
+                      {labels.timeline}
+                    </h4>
+                    <ol className="space-y-2 border-l-2 border-[#DEC49E] pl-3.5 dark:border-[#5D4830]">
+                      {study.timeline.map((step, i) => (
+                        <li key={i} className="relative space-y-0.5">
+                          <span className="absolute -left-[19px] top-1.5 h-2 w-2 rounded-full bg-[#9A4D0D]" />
+                          <p className="text-xs font-bold text-[#2C2318] dark:text-[#F5EBDC]">
+                            {step.label}
+                          </p>
+                          <p className="text-xs leading-relaxed text-[#4B3D2C] dark:text-[#DECBB3]">
+                            {step.description}
+                          </p>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )}
 
-            {/* Application & Prayer */}
-            {(study.application || study.prayer) && (
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                {study.application && (
-                  <div className="rounded-xl border border-[#E5C9A2] bg-white/80 p-3 text-xs leading-relaxed dark:border-[#5D4830] dark:bg-white/5">
-                    <p className="mb-1 font-bold uppercase tracking-[0.08em] text-[#9A4D0D] dark:text-[#E5B076]">
-                      {lang === 'fr' ? 'Application concrète' : 'Practical Application'}
+                {/* Lieux */}
+                {study.places && study.places.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[#C4532A] dark:text-[#F09A7A]">
+                      <MapPin className="h-3.5 w-3.5" />
+                      {labels.places}
+                    </h4>
+                    <div className="space-y-2">
+                      {study.places.map((pl, i) => (
+                        <div
+                          key={i}
+                          className="rounded-xl border border-[#E5C9A2] bg-white/85 p-3 dark:border-[#5D4830] dark:bg-white/5"
+                        >
+                          <p className="text-xs font-bold text-[#7A3519] dark:text-[#F4B49B]">
+                            {pl.name}
+                          </p>
+                          <p className="mt-1 text-xs leading-relaxed text-[#3A2F22] dark:text-[#E7DAC8]">
+                            {pl.description}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Passages liés (clickable into the Bible!) */}
+                {study.relatedPassages && study.relatedPassages.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-[var(--app-accent)]">
+                      <Link2 className="h-3.5 w-3.5" />
+                      {labels.related}
+                    </h4>
+                    <div className="space-y-2">
+                      {study.relatedPassages.map((rp, i) => (
+                        <button
+                          key={`${rp.reference}-${i}`}
+                          type="button"
+                          disabled={!canJump}
+                          onClick={() => handleOpenRelated(rp)}
+                          className="block w-full cursor-pointer rounded-xl border border-[var(--app-accent)]/30 bg-white/90 p-3 text-left transition hover:border-[var(--app-accent)] disabled:cursor-default dark:bg-white/5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--app-accent)]">
+                              {rp.reference}
+                            </span>
+                            {canJump && (
+                              <span className="text-[10px] font-medium text-[#9A4D0D] dark:text-[#E5B076]">
+                                {lang === 'fr' ? 'Ouvrir →' : lang === 'mg' ? 'Sokafy →' : 'Open →'}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-[#3A2F22] dark:text-[#E7DAC8]">
+                            {rp.note}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Le vivre */}
+                {study.liveIt && study.liveIt.length > 0 && (
+                  <section className="space-y-2.5">
+                    <h4 className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-emerald-700 dark:text-emerald-400">
+                      <Target className="h-3.5 w-3.5" />
+                      {labels.liveIt}
+                    </h4>
+                    <ul className="space-y-2 rounded-xl border border-emerald-600/25 bg-emerald-50/70 p-3.5 text-xs leading-relaxed text-[#1F3A2A] dark:border-emerald-500/30 dark:bg-emerald-950/25 dark:text-emerald-100">
+                      {study.liveIt.map((act, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+                          <span>{act}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
+              </div>
+            ) : (
+              /* SUMMARY MODE (concise overview + quick pills) */
+              <>
+                {study.who.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
+                      <User className="h-3.5 w-3.5 text-[#3B82A6]" />
+                      {lang === 'fr' ? 'Qui' : 'Who'}
                     </p>
-                    <p>{study.application}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {study.who.map((item) => (
+                        <span
+                          key={item}
+                          className="rounded-full border border-[#D89B5B] bg-white px-3 py-1 text-xs font-medium text-[#7A3F0B] dark:border-[#8C6132] dark:bg-[#2A2218] dark:text-[#F0C896]"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
-                {study.prayer && (
-                  <div className="rounded-xl border border-[#E5C9A2] bg-white/80 p-3 text-xs leading-relaxed dark:border-[#5D4830] dark:bg-white/5">
-                    <p className="mb-1 inline-flex items-center gap-1 font-bold uppercase tracking-[0.08em] text-[#9A4D0D] dark:text-[#E5B076]">
-                      <HeartHandshake className="h-3.5 w-3.5" />
-                      {lang === 'fr' ? 'Prière' : 'Prayer'}
+
+                {study.where.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
+                      <MapPin className="h-3.5 w-3.5 text-[#C4532A]" />
+                      {lang === 'fr' ? 'Où' : 'Where'}
                     </p>
-                    <p className="font-serif italic">{study.prayer}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {study.where.map((item) => (
+                        <span
+                          key={item}
+                          className="rounded-full border border-[#C9A878] bg-white/80 px-3 py-1 text-xs font-medium text-[#5A4228] dark:border-[#6F5434] dark:bg-[#2A2218] dark:text-[#E5CCA8]"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
                   </div>
                 )}
-              </div>
+
+                {study.themes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#9A4D0D]" />
+                      {lang === 'fr' ? 'Thèmes' : 'Themes'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {study.themes.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-lg bg-[#9A4D0D]/10 px-2.5 py-1 text-[11px] font-semibold text-[#7A3F0B] dark:bg-[#9A4D0D]/25 dark:text-[#F0C896]"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {study.keyVerses.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#7B6244] dark:text-[#CEB28E]">
+                      <BookOpen className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                      {lang === 'fr' ? 'Versets clés parallèles' : 'Key Cross-References'}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {study.keyVerses.map((ref) => (
+                        <button
+                          key={ref}
+                          type="button"
+                          onClick={() => onJumpReference?.(ref)}
+                          disabled={!canJump}
+                          className="cursor-pointer rounded-full border border-[var(--app-accent)]/40 bg-white px-2.5 py-1 text-[11px] font-semibold text-[var(--app-accent)] hover:bg-[var(--app-accent-soft)] disabled:cursor-default dark:bg-[#2A2218]"
+                        >
+                          {ref}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {(study.application || study.prayer) && (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {study.application && (
+                      <div className="rounded-xl border border-[#E5C9A2] bg-white/80 p-3 text-xs leading-relaxed dark:border-[#5D4830] dark:bg-white/5">
+                        <p className="mb-1 font-bold uppercase tracking-[0.08em] text-[#9A4D0D] dark:text-[#E5B076]">
+                          {lang === 'fr' ? 'Application concrète' : 'Practical Application'}
+                        </p>
+                        <p>{study.application}</p>
+                      </div>
+                    )}
+                    {study.prayer && (
+                      <div className="rounded-xl border border-[#E5C9A2] bg-white/80 p-3 text-xs leading-relaxed dark:border-[#5D4830] dark:bg-white/5">
+                        <div className="mb-1 flex items-center justify-between gap-2">
+                          <p className="inline-flex items-center gap-1 font-bold uppercase tracking-[0.08em] text-[#9A4D0D] dark:text-[#E5B076]">
+                            <HeartHandshake className="h-3.5 w-3.5" />
+                            {lang === 'fr' ? 'Prière' : 'Prayer'}
+                          </p>
+                          <SpeakButton text={study.prayer} language={lang} />
+                        </div>
+                        <p className="font-serif italic">{study.prayer}</p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {hasDeepSections && (
+                  <button
+                    type="button"
+                    onClick={() => setMode('deep')}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#9A4D0D]/12 px-3 py-1.5 text-xs font-semibold text-[#9A4D0D] hover:bg-[#9A4D0D]/20 dark:bg-[#9A4D0D]/25 dark:text-[#F0C896]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {lang === 'fr'
+                      ? 'Voir l’étude approfondie complète (éclairages, chronologie, passages liés…)'
+                      : lang === 'mg'
+                        ? 'Hijery ny fandalinana lalina feno'
+                        : 'Open full deep study (insights, timeline, related passages…)'}
+                  </button>
+                )}
+              </>
             )}
           </div>
         ) : null}
@@ -481,7 +820,11 @@ export function BibleStudySheet({
                   className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#9A4D0D] text-white disabled:opacity-50"
                   aria-label="Envoyer"
                 >
-                  {qaLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  {qaLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
                 </button>
               </form>
             </div>

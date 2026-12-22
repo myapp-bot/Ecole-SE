@@ -9,6 +9,7 @@
 6. No shadow/unexpected fields are allowed on creation (`keys().hasOnly(...)`) or update (`diff(existing()).affectedKeys().hasOnly(...)`).
 7. Subcollection resources (`annotations`, `analyses`, `messages`) verify that the parent document (`books/{bookId}`, `conversations/{conversationId}`) exists and belongs to `request.auth.uid`.
 8. Prayer status transitions lock answered prayers from arbitrary mutation except linking a `testimonyId` or reopening explicitly through allowed fields.
+9. Reading plan progress (`readingPlans/{planId}`) and day notes/answers (`readingPlanNotes/{noteId}`) keep `planId`/`day`/`ownerId`/`createdAt` immutable, bound `completedDays`/`checkDates` to `<= 366` entries, `days` to `<= 31` entries, and `answers`/`feedbacks` to `<= 6` strings.
 
 ## 2. Adversarial Test Payloads ("Dirty Dozen")
 1. **Cross-tenant read**: User B attempts `get /users/userA/gratitude/entry1` -> `PERMISSION_DENIED`.

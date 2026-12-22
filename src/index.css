@@ -94,6 +94,69 @@
   --app-gold: #D8B878;
 }
 
+/* Harmonized Bible navigation bars (top & bottom) following active theme */
+:root,
+[data-bible-bar="surface"] {
+  --app-bar-bg: var(--app-surface);
+  --app-bar-fg: var(--app-ink);
+  --app-bar-muted: var(--app-ink-muted);
+  --app-bar-border: var(--app-border);
+  --app-bar-btn-bg: var(--app-surface-muted);
+  --app-bar-btn-hover: var(--app-accent-soft);
+  --app-bar-accent-bg: var(--app-accent);
+  --app-bar-accent-fg: var(--app-accent-fg);
+}
+
+[data-bible-bar="accent"] {
+  --app-bar-bg: var(--app-accent);
+  --app-bar-fg: var(--app-accent-fg);
+  --app-bar-muted: color-mix(in srgb, var(--app-accent-fg) 80%, transparent);
+  --app-bar-border: transparent;
+  --app-bar-btn-bg: color-mix(in srgb, var(--app-accent-fg) 15%, transparent);
+  --app-bar-btn-hover: color-mix(in srgb, var(--app-accent-fg) 26%, transparent);
+  --app-bar-accent-bg: color-mix(in srgb, var(--app-accent-fg) 22%, transparent);
+  --app-bar-accent-fg: var(--app-accent-fg);
+}
+
+[data-bible-bar="dark"] {
+  --app-bar-bg: #26313A;
+  --app-bar-fg: #F5F2EB;
+  --app-bar-muted: #C8CED4;
+  --app-bar-border: rgba(255, 255, 255, 0.08);
+  --app-bar-btn-bg: rgba(255, 255, 255, 0.12);
+  --app-bar-btn-hover: rgba(255, 255, 255, 0.22);
+  --app-bar-accent-bg: var(--app-gold);
+  --app-bar-accent-fg: #181512;
+}
+
+.bible-themed-bar {
+  background-color: var(--app-bar-bg);
+  color: var(--app-bar-fg);
+  border: 1px solid var(--app-bar-border);
+}
+
+.bible-bar-btn {
+  background-color: var(--app-bar-btn-bg);
+  color: var(--app-bar-fg);
+}
+
+.bible-bar-btn:hover {
+  background-color: var(--app-bar-btn-hover);
+}
+
+.bible-bar-arrow {
+  background-color: var(--app-bar-accent-bg);
+  color: var(--app-bar-accent-fg);
+}
+
+.bible-bar-arrow:hover {
+  filter: brightness(0.93);
+}
+
+.bible-bar-icon:hover {
+  background-color: var(--app-bar-btn-hover);
+}
+
 @layer base {
   html,
   body,

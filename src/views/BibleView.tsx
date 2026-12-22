@@ -17,6 +17,7 @@ import {
   Flame,
   Highlighter,
   Italic,
+  Link2,
   Loader2,
   Mic,
   Minus,
@@ -42,7 +43,18 @@ import { MySwordNavModal } from '../components/MySwordNavModal';
 import { StrongDetailModal } from '../components/StrongDetailModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { BIBLE_DOWNLOAD_FOLDER_URL } from '../lib/mysword';
+import {
+  findOfflineThemeCrossRefs,
+  findOfflineVerseCrossRefs,
+  getOfflineThemeSuggestions,
+} from '../lib/crossRefs';
+import {
+  BIBLE_DOWNLOAD_FOLDER_URL,
+  BUNDLED_EASTON_ID,
+  BUNDLED_EASTON_URL,
+  importMySwordFromUrl,
+  listMySwordModules,
+} from '../lib/mysword';
 import { apiUrl } from '../lib/api';
 import {
   BUNDLED_BIBLE_URLS,
@@ -183,6 +195,7 @@ interface ConcordanceResult {
   definition: string;
   strongHint?: string;
   entries: ConcordanceEntry[];
+  source?: 'offline' | 'ai';
 }
 
 type VerseTextColor = '' | 'terracotta' | 'gold' | 'sage' | 'blue' | 'rose';
@@ -372,7 +385,11 @@ export function BibleView({
   const [tab, setTab] = useState<BibleTab>('read');
   const [importing, setImporting] = useState(false);
   const [importingStrongs, setImportingStrongs] = useState(false);
-  const [installingBundled, setInstallingBundled] = useState<'mgFr' | 'kjv' | 'strongs' | null>(null);
+  const [installingBundled, setInstallingBundled] = useState<
+    'mgFr' | 'kjv' | 'strongs' | 'easton' | null
+  >(null);
+  const [hasBundledEaston, setHasBundledEaston] = useState(false);
+  const [modulesRefreshKey, setModulesRefreshKey] = useState(0);
   const [loadingBible, setLoadingBible] = useState(false);
 
   const [selectedBibleId, setSelectedBibleId] = useState<string>('');
@@ -446,6 +463,17 @@ export function BibleView({
   const [concordanceLoading, setConcordanceLoading] = useState(false);
   const [concordanceResult, setConcordanceResult] = useState<ConcordanceResult | null>(null);
   const [concordanceError, setConcordanceError] = useState('');
+  const [concordanceKind, setConcordanceKind] = useState<'theme' | 'verse'>('theme');
+  const [concordanceHistory, setConcordanceHistory] = useState<
+    Array<{ key: string; label: string; kind: 'theme' | 'verse'; result: ConcordanceResult }>
+  >(() => {
+    try {
+      const raw = localStorage.getItem('ese_concordance_cache_v1');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Notes filter
   const [notesFilter, setNotesFilter] = useState<'all' | 'bookmark' | 'highlight' | 'note'>('all');
@@ -513,6 +541,20 @@ export function BibleView({
     loadStrongsMap().then(setStrongsMap).catch(() => {});
     loadAllStrongsEntries().then(setStrongsEntries).catch(() => {});
   }, [strongsMeta]);
+
+  // Check whether the bundled Easton's dictionary is already installed
+  useEffect(() => {
+    listMySwordModules()
+      .then((list) =>
+        setHasBundledEaston(
+          list.some(
+            (m) =>
+              m.id === BUNDLED_EASTON_ID || m.abbreviation.toLowerCase() === 'easton'
+          )
+        )
+      )
+      .catch(() => {});
+  }, [modulesRefreshKey]);
 
   // Pick initial Bible automatically
   useEffect(() => {
@@ -743,7 +785,7 @@ export function BibleView({
     }
   };
 
-  const handleInstallBundled = async (kind: 'mgFr' | 'kjv' | 'strongs') => {
+  const handleInstallBundled = async (kind: 'mgFr' | 'kjv' | 'strongs' | 'easton') => {
     setInstallingBundled(kind);
     try {
       if (kind === 'mgFr') {
@@ -758,7 +800,7 @@ export function BibleView({
           'KJV Strong’s'
         );
         await finishImportMany(versions, true);
-      } else {
+      } else if (kind === 'strongs') {
         const meta = await importStrongsFromUrl(
           BUNDLED_STRONGS_URL,
           'bible_strongs_lexicon.json'
@@ -768,6 +810,21 @@ export function BibleView({
         setStrongsMap(map);
         setStrongsEntries(entries);
         showToast(`Lexique Strong’s installé (${meta.count.toLocaleString('fr-FR')} entrées).`);
+      } else {
+        const meta = await importMySwordFromUrl(
+          BUNDLED_EASTON_URL,
+          'eastons.dct.mybible',
+          {
+            fixedId: BUNDLED_EASTON_ID,
+            overrideTitle: 'Easton’s Illustrated Bible Dictionary',
+            overrideAbbreviation: 'Easton',
+          }
+        );
+        setHasBundledEaston(true);
+        setModulesRefreshKey((k) => k + 1);
+        showToast(
+          `« ${meta.title} » installé (${meta.entryCount.toLocaleString('fr-FR')} entrées).`
+        );
       }
     } catch (err) {
       showToast(
@@ -1057,33 +1114,159 @@ export function BibleView({
     }
   };
 
+  const resolveOfflineConcordance = (
+    queryText: string,
+    kind: 'theme' | 'verse',
+    fallbackRef?: { bookNumber: number; chapter: number; verse?: number }
+  ): ConcordanceResult | null => {
+    const activeVerses = selectedBibleId ? bibleCache[selectedBibleId]?.verses : undefined;
+    let offline = null;
+    if (kind === 'verse') {
+      let target = fallbackRef;
+      if (!target) {
+        const m = queryText
+          .trim()
+          .match(/^([1-3]?\s?[A-Za-zÀ-ÿ\s]+?)\s+(\d+)(?:[:.,\s]+(\d+))?/);
+        if (m) {
+          const bn = resolveBookNumberByName(m[1].trim(), -1);
+          if (bn < 1000) {
+            target = {
+              bookNumber: bn,
+              chapter: Number(m[2]) || 1,
+              verse: m[3] ? Number(m[3]) : undefined,
+            };
+          }
+        }
+      }
+      if (target) {
+        offline = findOfflineVerseCrossRefs(
+          target.bookNumber,
+          target.chapter,
+          target.verse,
+          activeVerses
+        );
+      }
+      if (!offline) {
+        offline = findOfflineThemeCrossRefs(queryText, activeVerses);
+      }
+    } else {
+      offline = findOfflineThemeCrossRefs(queryText, activeVerses);
+    }
+    if (!offline) return null;
+    return {
+      theme: offline.theme,
+      definition: offline.definition,
+      strongHint: offline.strongHint,
+      source: 'offline',
+      entries: offline.entries.map((e) => ({
+        reference: e.reference,
+        bookName: e.bookName,
+        chapter: e.chapter,
+        verse: e.verse,
+        excerpt: e.excerpt || 'Cliquez pour ouvrir ce passage dans votre Bible.',
+        relevance: e.note,
+      })),
+    };
+  };
+
+  const runConcordanceLookup = async (
+    queryText: string,
+    kind: 'theme' | 'verse',
+    verseText = '',
+    forceAi = false
+  ) => {
+    const cleanQ = queryText.trim();
+    if (!cleanQ) return;
+    const histKey = `${kind}:${cleanQ.toLowerCase()}:${appLanguage === 'mg' ? 'mg' : 'fr'}`;
+    if (!forceAi) {
+      const cached = concordanceHistory.find((h) => h.key === histKey);
+      if (cached) {
+        setConcordanceResult(cached.result);
+        setConcordanceError('');
+        return;
+      }
+    }
+
+    const offlineMatch = resolveOfflineConcordance(
+      cleanQ,
+      kind,
+      kind === 'verse' && activeBook && selectionRange
+        ? { bookNumber: activeBook.bookNumber, chapter, verse: selectionRange.start }
+        : undefined
+    );
+
+    if (!forceAi && offlineMatch) {
+      setConcordanceResult(offlineMatch);
+      setConcordanceError('');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return;
+      }
+    }
+
+    setConcordanceLoading(true);
+    setConcordanceError('');
+    try {
+      const res = await fetch(apiUrl('/api/ai/concordance'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: cleanQ,
+          mode: kind,
+          verseReference: kind === 'verse' ? cleanQ : undefined,
+          verseText: kind === 'verse' ? verseText.slice(0, 1500) : undefined,
+          language: appLanguage === 'mg' ? 'mg' : 'fr',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Erreur concordance IA.');
+      const result: ConcordanceResult = { ...(data as ConcordanceResult), source: 'ai' };
+      setConcordanceResult(result);
+      setConcordanceHistory((prev) => {
+        const next = [
+          { key: histKey, label: cleanQ, kind, result },
+          ...prev.filter((item) => item.key !== histKey),
+        ].slice(0, 18);
+        try {
+          localStorage.setItem('ese_concordance_cache_v1', JSON.stringify(next));
+        } catch {
+          // ignore storage quota
+        }
+        return next;
+      });
+    } catch (err) {
+      if (offlineMatch) {
+        setConcordanceResult(offlineMatch);
+        setConcordanceError('');
+      } else {
+        setConcordanceError(
+          err instanceof Error
+            ? err.message
+            : 'Connexion requise pour la concordance IA (la base hors ligne et vos recherches enregistrées restent disponibles).'
+        );
+      }
+    } finally {
+      setConcordanceLoading(false);
+    }
+  };
+
+  const handleOpenVerseLinks = () => {
+    if (!selectedVersesText) return;
+    setSearchMode('concordance');
+    setConcordanceKind('verse');
+    setSearchQuery(selectedVersesText.refLabel);
+    setTab('search');
+    runConcordanceLookup(selectedVersesText.refLabel, 'verse', selectedVersesText.text);
+  };
+
   const handleRunSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim()) return;
     if (searchMode === 'concordance') {
-      setConcordanceLoading(true);
-      setConcordanceError('');
-      try {
-        const res = await fetch(apiUrl('/api/ai/concordance'), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: searchQuery.trim(),
-            language: appLanguage === 'mg' ? 'mg' : 'fr',
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error || 'Erreur concordance IA.');
-        setConcordanceResult(data as ConcordanceResult);
-      } catch (err) {
-        setConcordanceError(
-          err instanceof Error
-            ? err.message
-            : 'Connexion requise pour la concordance IA.'
-        );
-      } finally {
-        setConcordanceLoading(false);
-      }
+      await runConcordanceLookup(
+        searchQuery.trim(),
+        concordanceKind,
+        concordanceKind === 'verse' && selectedVersesText ? selectedVersesText.text : ''
+      );
       return;
     }
     if (!activeBible) return;
@@ -1275,6 +1458,27 @@ export function BibleView({
                       : t.bible.installStrongs}
                 </span>
               </button>
+              <button
+                type="button"
+                disabled={installingBundled !== null || hasBundledEaston}
+                onClick={() => handleInstallBundled('easton')}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] px-4 text-xs font-semibold text-[var(--app-ink)] hover:border-[var(--app-accent)] disabled:opacity-65"
+              >
+                {installingBundled === 'easton' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : hasBundledEaston ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <BookA className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                )}
+                <span>
+                  {installingBundled === 'easton'
+                    ? t.bible.installingLabel
+                    : hasBundledEaston
+                      ? `Easton · ${t.bible.installedLabel}`
+                      : t.bible.installEaston}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1345,8 +1549,8 @@ export function BibleView({
         </div>
       ) : (
         <>
-          {/* MySword-style Compact Top Bar with explicit Back button */}
-          <div className="sticky top-14 z-10 flex h-12 w-full min-w-0 items-center justify-between gap-1.5 rounded-xl bg-[#3D525C] px-2 text-white shadow-sm sm:top-16 sm:px-3">
+          {/* Compact Top Bar harmonized with active theme */}
+          <div className="bible-themed-bar sticky top-14 z-10 flex h-12 w-full min-w-0 items-center justify-between gap-1.5 rounded-xl px-2 shadow-sm sm:top-16 sm:px-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <button
                 type="button"
@@ -1356,7 +1560,7 @@ export function BibleView({
                 }}
                 title={tab !== 'read' ? 'Retour à la lecture' : 'Retour à l’écran précédent'}
                 aria-label={tab !== 'read' ? 'Retour à la lecture' : 'Retour'}
-                className="flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-md bg-white/12 px-2 text-[11px] font-semibold text-white hover:bg-white/22"
+                className="bible-bar-btn flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-md px-2 text-[11px] font-semibold transition"
               >
                 <ChevronLeft className="h-4 w-4" />
                 <span className="hidden sm:inline">{tab !== 'read' ? 'Lecture' : 'Retour'}</span>
@@ -1368,7 +1572,7 @@ export function BibleView({
                   setTab('read');
                 }}
                 aria-label="Version biblique"
-                className="max-w-[106px] cursor-pointer truncate rounded bg-transparent py-1 pr-1 text-xs font-semibold text-white focus:outline-none sm:max-w-[170px] sm:text-sm"
+                className="max-w-[106px] cursor-pointer truncate rounded bg-transparent py-1 pr-1 text-xs font-semibold text-inherit focus:outline-none sm:max-w-[170px] sm:text-sm"
               >
                 {bibles.map((b) => (
                   <option key={b.id} value={b.id} className="bg-white text-[#1C1917]">
@@ -1383,14 +1587,14 @@ export function BibleView({
                 type="button"
                 onClick={handlePrevChapter}
                 aria-label="Chapitre précédent"
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md bg-[#76A82E] text-white hover:bg-[#669425]"
+                className="bible-bar-arrow flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setNavOpen(true)}
-                className="min-w-[82px] cursor-pointer rounded-md bg-white/12 px-2.5 py-1.5 text-center font-sans text-xs font-bold tracking-[0.03em] text-white hover:bg-white/22 sm:min-w-[104px] sm:text-[13px]"
+                className="bible-bar-btn min-w-[82px] cursor-pointer rounded-md px-2.5 py-1.5 text-center font-sans text-xs font-bold tracking-[0.03em] transition sm:min-w-[104px] sm:text-[13px]"
               >
                 {refBadgeLabel}
               </button>
@@ -1398,7 +1602,7 @@ export function BibleView({
                 type="button"
                 onClick={handleNextChapter}
                 aria-label="Chapitre suivant"
-                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md bg-[#76A82E] text-white hover:bg-[#669425]"
+                className="bible-bar-arrow flex h-8 w-8 cursor-pointer items-center justify-center rounded-md transition"
               >
                 <ArrowRight className="h-4 w-4" />
               </button>
@@ -1527,6 +1731,15 @@ export function BibleView({
                 >
                   <Sparkles className="h-3 w-3" />
                   <span>Étude IA</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenVerseLinks}
+                  title="Trouver les passages liés à ce verset (concordance)"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#9A4D0D]/40 bg-[#FCF7ED] px-2 text-[11px] font-semibold text-[#9A4D0D] dark:bg-[#2A2218] dark:text-[#F0C896]"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  <span>Liés</span>
                 </button>
                 <button
                   type="button"
@@ -2101,6 +2314,97 @@ export function BibleView({
                       </div>
                     </div>
 
+                    {/* Concordance Theme / Verse Switcher + Quick Themes + Offline History */}
+                    {searchMode === 'concordance' && (
+                      <div className="space-y-2.5 border-t border-[var(--app-border)] pt-2.5 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConcordanceKind('theme')}
+                            className={`cursor-pointer rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                              concordanceKind === 'theme'
+                                ? 'bg-[#9A4D0D] text-white'
+                                : 'border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                            }`}
+                          >
+                            Par thème / mot
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConcordanceKind('verse');
+                              if (selectedVersesText) {
+                                setSearchQuery(selectedVersesText.refLabel);
+                              }
+                            }}
+                            className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                              concordanceKind === 'verse'
+                                ? 'bg-[#9A4D0D] text-white'
+                                : 'border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)]'
+                            }`}
+                          >
+                            <Link2 className="h-3 w-3" />
+                            Passages liés à un verset
+                          </button>
+                        </div>
+
+                        {concordanceKind === 'theme' && (
+                          <div className="space-y-1.5">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--app-ink-muted)]">
+                              Thèmes instantanés (100 % hors ligne)
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {getOfflineThemeSuggestions().slice(0, 14).map((theme) => (
+                                <button
+                                  key={theme}
+                                  type="button"
+                                  onClick={() => {
+                                    setSearchQuery(theme);
+                                    const instant = resolveOfflineConcordance(theme, 'theme');
+                                    if (instant) {
+                                      setConcordanceResult(instant);
+                                      setConcordanceError('');
+                                    } else {
+                                      runConcordanceLookup(theme, 'theme');
+                                    }
+                                  }}
+                                  className="cursor-pointer rounded-md border border-[#E5C9A2] bg-[#FCF7ED] px-2.5 py-1 text-[11px] font-medium text-[#7A3F0B] hover:border-[#9A4D0D] dark:border-[#5D4830] dark:bg-[#2A2218] dark:text-[#F0C896]"
+                                >
+                                  {theme}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {concordanceHistory.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--app-ink-muted)]">
+                              Concordances enregistrées hors ligne ({concordanceHistory.length})
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {concordanceHistory.slice(0, 8).map((h) => (
+                                <button
+                                  key={h.key}
+                                  type="button"
+                                  onClick={() => {
+                                    setConcordanceKind(h.kind);
+                                    setSearchQuery(h.label);
+                                    setConcordanceResult(h.result);
+                                    setConcordanceError('');
+                                  }}
+                                  className="cursor-pointer rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[10.5px] text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                                >
+                                  {h.kind === 'verse' ? '🔗 ' : ''}
+                                  {h.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {/* Advanced Search Panel */}
                     {searchMode === 'local' && advSearchOpen && (
                       <div className="space-y-2.5 border-t border-[var(--app-border)] pt-2.5 text-xs">
@@ -2221,10 +2525,43 @@ export function BibleView({
                   {searchMode === 'concordance' && concordanceResult && (
                     <div className="space-y-3">
                       <div className="rounded-2xl border border-[#E5C9A2] bg-[#FCF7ED] p-4 text-xs dark:border-[#5D4830] dark:bg-[#1E1913]">
-                        <p className="font-serif text-lg font-bold text-[#9A4D0D] dark:text-[#E5B076]">
-                          {concordanceResult.theme}
-                        </p>
-                        <p className="mt-1 leading-relaxed text-[#2C2318] dark:text-[#F0E6D8]">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-serif text-lg font-bold text-[#9A4D0D] dark:text-[#E5B076]">
+                              {concordanceResult.theme}
+                            </p>
+                            <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[#7A6144] dark:text-[#C5B096]">
+                              {concordanceResult.source === 'offline'
+                                ? 'Base hors ligne intégrée'
+                                : 'Concordance approfondie'}
+                            </p>
+                          </div>
+                          {concordanceResult.source === 'offline' && (
+                            <button
+                              type="button"
+                              disabled={concordanceLoading}
+                              onClick={() =>
+                                runConcordanceLookup(
+                                  searchQuery.trim() || concordanceResult.theme,
+                                  concordanceKind,
+                                  concordanceKind === 'verse' && selectedVersesText
+                                    ? selectedVersesText.text
+                                    : '',
+                                  true
+                                )
+                              }
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#9A4D0D] px-2.5 py-1 text-[10.5px] font-semibold text-white hover:bg-[#7F3F09] disabled:opacity-50"
+                            >
+                              {concordanceLoading ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3" />
+                              )}
+                              Approfondir
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1.5 leading-relaxed text-[#2C2318] dark:text-[#F0E6D8]">
                           {concordanceResult.definition}
                         </p>
                         {concordanceResult.strongHint && (
@@ -2278,6 +2615,14 @@ export function BibleView({
                     }
                     stepNumber={1}
                     onJumpReference={handleJumpByRefString}
+                    onJumpTarget={(bookName, ch, vs) => {
+                      const bn = resolveBookNumberByName(bookName, -1);
+                      if (bn < 1000) {
+                        jumpToVerse(bn, ch, vs);
+                      } else {
+                        handleJumpByRefString(`${bookName} ${ch}:${vs}`);
+                      }
+                    }}
                   />
                 </div>
               )}
@@ -2418,6 +2763,25 @@ export function BibleView({
                   chapter={chapter}
                   selectedVerse={selStart}
                   defaultSubTab={modulesSubTab}
+                  refreshKey={modulesRefreshKey}
+                  onOpenBibleRef={(bNum, ch, vs) => {
+                    if (!activeBible) {
+                      showToast(
+                        'Installez ou importez d’abord une version de la Bible pour ouvrir ce verset.'
+                      );
+                      return;
+                    }
+                    jumpToVerse(bNum, ch, vs);
+                  }}
+                  onModulesChanged={(list) =>
+                    setHasBundledEaston(
+                      list.some(
+                        (m) =>
+                          m.id === BUNDLED_EASTON_ID ||
+                          m.abbreviation.toLowerCase() === 'easton'
+                      )
+                    )
+                  }
                   onNotify={showToast}
                 />
               )}
@@ -2497,6 +2861,27 @@ export function BibleView({
                             : strongsMeta
                               ? `Strong’s · ${t.bible.installedLabel}`
                               : t.bible.installStrongs}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={installingBundled !== null || hasBundledEaston}
+                        onClick={() => handleInstallBundled('easton')}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3.5 text-xs font-semibold text-[var(--app-ink)] hover:border-[var(--app-accent)] disabled:opacity-65"
+                      >
+                        {installingBundled === 'easton' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : hasBundledEaston ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <BookA className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                        )}
+                        <span>
+                          {installingBundled === 'easton'
+                            ? t.bible.installingLabel
+                            : hasBundledEaston
+                              ? `Easton · ${t.bible.installedLabel}`
+                              : t.bible.installEaston}
                         </span>
                       </button>
                     </div>
@@ -2678,13 +3063,14 @@ export function BibleView({
             </>
           )}
 
-          {/* MySword-style Compact Bottom Toolbar */}
-          <div className="fixed bottom-[64px] left-3 right-3 z-20 mx-auto flex max-w-[1208px] items-center justify-around rounded-xl bg-[#3D525C] px-1 py-1 text-white shadow-lg lg:sticky lg:bottom-2 lg:left-auto lg:right-auto lg:w-full">
+          {/* Compact Bottom Toolbar harmonized with active theme */}
+          <div className="bible-themed-bar fixed bottom-[64px] left-3 right-3 z-20 mx-auto flex max-w-[1208px] items-center justify-around rounded-xl px-1 py-1 shadow-lg lg:sticky lg:bottom-2 lg:left-auto lg:right-auto lg:w-full">
             <button
               type="button"
               onClick={handlePrevChapter}
               title="Précédent"
-              className="flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg text-[#8EE04F] hover:bg-white/10 sm:w-9"
+              className="bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--app-bar-accent-bg)] transition sm:w-9"
+              style={{ color: 'var(--app-bar-fg)' }}
             >
               <ArrowLeft className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
             </button>
@@ -2692,7 +3078,8 @@ export function BibleView({
               type="button"
               onClick={handleNextChapter}
               title="Suivant"
-              className="flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg text-[#8EE04F] hover:bg-white/10 sm:w-9"
+              className="bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9"
+              style={{ color: 'var(--app-bar-fg)' }}
             >
               <ArrowRight className="h-4.5 w-4.5 sm:h-5 sm:w-5" />
             </button>
@@ -2700,8 +3087,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab('notes')}
               title="Signets & Notes"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'notes' ? 'bg-white/20 text-[#FCD34D]' : 'text-white/90'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'notes' ? 'bible-bar-arrow' : 'opacity-85 hover:opacity-100'
               }`}
             >
               <Bookmark className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2713,7 +3100,7 @@ export function BibleView({
                 else setTab('notes');
               }}
               title="Annoter"
-              className="flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg text-white/90 hover:bg-white/10 sm:w-9"
+              className="bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg opacity-85 transition hover:opacity-100 sm:w-9"
             >
               <Highlighter className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
             </button>
@@ -2721,8 +3108,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab(tab === 'search' ? 'read' : 'search')}
               title="Recherche & Concordance IA"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'search' ? 'bg-white/20 text-[#93C5FD]' : 'text-white/90'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'search' ? 'bible-bar-arrow' : 'opacity-85 hover:opacity-100'
               }`}
             >
               <Search className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2731,8 +3118,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab(tab === 'study' ? 'read' : 'study')}
               title="Étude biblique IA"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'study' ? 'bg-white/20 text-[#FDBA74]' : 'text-[#FCD34D]'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'study' ? 'bible-bar-arrow' : 'text-[var(--app-gold)] opacity-95 hover:opacity-100'
               }`}
             >
               <Sparkles className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2741,8 +3128,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab(tab === 'modules' ? 'read' : 'modules')}
               title="Dictionnaires & Commentaires MySword"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'modules' ? 'bg-white/20 text-[#6EE7B7]' : 'text-white/90'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'modules' ? 'bible-bar-arrow' : 'opacity-85 hover:opacity-100'
               }`}
             >
               <BookA className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2751,8 +3138,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab(tab === 'settings' ? 'read' : 'settings')}
               title="Import & Strong’s"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'settings' ? 'bg-white/20 text-[#D8B4FE]' : 'text-white/90'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'settings' ? 'bible-bar-arrow' : 'opacity-85 hover:opacity-100'
               }`}
             >
               <Settings className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2761,8 +3148,8 @@ export function BibleView({
               type="button"
               onClick={() => setTab(tab === 'compare' ? 'read' : 'compare')}
               title="Comparaison"
-              className={`flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10 sm:w-9 ${
-                tab === 'compare' ? 'bg-white/20 text-[#93C5FD]' : 'text-white/90'
+              className={`bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg transition sm:w-9 ${
+                tab === 'compare' ? 'bible-bar-arrow' : 'opacity-85 hover:opacity-100'
               }`}
             >
               <Columns2 className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
@@ -2771,7 +3158,7 @@ export function BibleView({
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
               title="Haut de page"
-              className="flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg text-[#7DD3FC] hover:bg-white/10 sm:w-9"
+              className="bible-bar-icon flex h-9 w-8 cursor-pointer items-center justify-center rounded-lg opacity-85 transition hover:opacity-100 sm:w-9"
             >
               <ArrowUp className="h-4 w-4 sm:h-4.5 sm:w-4.5" />
             </button>

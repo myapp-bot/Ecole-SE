@@ -118,11 +118,25 @@ const bibleStudySchema = z.object({
   mode: z.enum(['summary', 'deep']).optional(),
   language: z.enum(['fr', 'mg', 'en']).optional(),
   followUpQuestion: z.string().max(1000).optional(),
+  planTheme: z.string().max(160).optional(),
+  planFocus: z.string().max(400).optional(),
+  reviewAnswers: z
+    .array(
+      z.object({
+        question: z.string().max(500),
+        answer: z.string().max(2000),
+      })
+    )
+    .max(5)
+    .optional(),
 });
 
 const concordanceSchema = z.object({
   query: z.string().min(1).max(200),
   language: z.enum(['fr', 'mg', 'en']).optional(),
+  mode: z.enum(['theme', 'verse']).optional(),
+  verseReference: z.string().max(160).optional(),
+  verseText: z.string().max(2000).optional(),
 });
 
 const SERMON_TASK_PROMPTS: Record<z.infer<typeof sermonAssistSchema>['task'], string> = {
@@ -656,11 +670,62 @@ async function createApp() {
       mode = 'summary',
       language = 'fr',
       followUpQuestion = '',
+      planTheme = '',
+      planFocus = '',
+      reviewAnswers,
     } = parsed.data;
     const isEn = language === 'en';
     const isMg = language === 'mg';
 
     try {
+      // Optional gentle reflection-answer verification
+      if (reviewAnswers && reviewAnswers.length > 0) {
+        const formattedQa = reviewAnswers
+          .map((item, idx) => `${idx + 1}. Question : ${item.question}\n   Réponse : ${item.answer || '(vide)'}`)
+          .join('\n\n');
+        const reviewPrompt = [
+          isEn
+            ? `A reader completed reflection questions for "${reference}"${planTheme ? ` (plan: ${planTheme})` : ''}. Give warm, concise, honest, scripture-grounded feedback for each answer (1-2 sentences each) and a brief encouraging closing sentence. Never claim to speak for God.`
+            : isMg
+              ? `Namaly fanontaniana fisaintsainana momba ny "${reference}"${planTheme ? ` (fandaharana: ${planTheme})` : ''} ny mpamaky. Omeo fanehoan-kevitra malemy fanahy, fohy ary miorina amin'ny Soratra Masina isaky ny valiny (fehezanteny 1-2) ary teny fampaherezana fohy. Aza milaza fa miteny amin'ny anaran'Andriamanitra.`
+              : `Un lecteur a répondu aux questions de réflexion sur « ${reference} »${planTheme ? ` (parcours : ${planTheme})` : ''}. Donne un retour bienveillant, sobre, précis et fidèle au texte biblique pour chaque réponse (1 à 2 phrases par réponse) puis un court mot d'encouragement final. Ne prétends jamais parler au nom de Dieu.`,
+          passageText.trim() ? `Texte de référence :\n"""\n${passageText.trim().slice(0, 5000)}\n"""` : '',
+          formattedQa,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const interaction = await ai.interactions.create({
+          model: MODEL,
+          input: reviewPrompt,
+          system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                feedbacks: { type: 'array', items: { type: 'string' } },
+                encouragement: { type: 'string' },
+              },
+              required: ['feedbacks', 'encouragement'],
+            },
+          },
+        });
+        const raw = interaction.output_text?.trim();
+        if (!raw) {
+          return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
+        }
+        const data = JSON.parse(raw);
+        return res.json({
+          feedbacks: Array.isArray(data.feedbacks)
+            ? data.feedbacks.slice(0, 5).map((s: unknown) => String(s).slice(0, 600))
+            : [],
+          encouragement: String(data.encouragement || '').slice(0, 800),
+        });
+      }
+
       if (followUpQuestion.trim()) {
         const qaPrompt = [
           isEn
@@ -687,18 +752,67 @@ async function createApp() {
         return res.json({ answer: answer.slice(0, 4000) });
       }
 
+      const planCtx =
+        planTheme || planFocus
+          ? isEn
+            ? `Reading plan context: "${planTheme}"${planFocus ? ` — ${planFocus}` : ''}. Personalize "personalWord" and the 3rd reflection question toward this life context.`
+            : isMg
+              ? `Tontolon'ny fandaharana famakiana: "${planTheme}"${planFocus ? ` — ${planFocus}` : ''}. Ampifandraiso amin'izany ny "personalWord" sy ny fanontaniana faha-3.`
+              : `Contexte du parcours de lecture : « ${planTheme} »${planFocus ? ` — ${planFocus}` : ''}. Personnalise le champ "personalWord" et la 3e question de réflexion en lien discret avec ce thème.`
+          : '';
+
       const studyPrompt = [
         isEn
-          ? `Prepare a rich, warm, crystal-clear Bible study guide for "${reference}" in English (mode requested: ${mode}).`
+          ? `Prepare a rich, warm, crystal-clear structured Bible study guide for "${reference}" in English (mode requested: ${mode}).`
           : isMg
-            ? `Omano amin'ny fiteny Malagasy mazava, mafana ary mahatoky amin'ny Baiboly ny fandalinana ho an'ny "${reference}" (karazana: ${mode}).`
-            : `Prépare une fiche d'étude biblique riche, chaleureuse, limpide et fidèle aux Écritures pour « ${reference} » en français (mode demandé : ${mode}).`,
+            ? `Omano amin'ny fiteny Malagasy mazava, mafana ary mahatoky amin'ny Baiboly ny fandalinana voarafitra ho an'ny "${reference}" (karazana: ${mode}).`
+            : `Prépare un parcours complet d'étude biblique riche, chaleureux, limpide et fidèle aux Écritures pour « ${reference} » en français (mode demandé : ${mode}).`,
+        planCtx,
         passageText.trim() ? `Texte biblique fourni :\n"""\n${passageText.trim().slice(0, 8000)}\n"""` : '',
         isEn
-          ? `Include: a clear narrative summary (1 paragraph), an in-depth study (historical context, structure, theology, cross-references in 2-4 paragraphs), WHO (people/figures mentioned), WHERE (places mentioned), THEMES (key spiritual themes), keyVerses (2-4 related Bible references), practical application for daily life, and a short humble closing prayer.`
+          ? `Fill every JSON field thoroughly in English (except bookName in relatedPassages, which must use exact French canonical book names like Genèse, 2 Samuel, Psaumes, Romains, Hébreux, Matthieu, Jean so our Bible reader opens them directly):
+- summary: 1 crisp narrative paragraph
+- deepStudy: 1 rich theological overview paragraph explaining the arc, historical background, and significance
+- whatYouMightMiss: 4-5 surprising historical, linguistic, or literary insights ({ title, explanation })
+- teachings: 4-5 core biblical teachings ({ title, explanation })
+- characters: key figures ({ name, role, description })
+- timeline: chronological/structural progression with verse ranges ({ label, description })
+- places: important places and their meaning ({ name, description })
+- relatedPassages: 4 canonical cross-references ({ reference, bookName, chapter, verse, note })
+- liveIt: 4 concrete daily application bullet points
+- prayerFocus: 1 short sincere prayer (1-2 sentences)
+- personalWord: 1 warm short encouragement tailored to the reader (never claiming to speak as God)
+- reflectionQuestions: exactly 3 questions ({ question, hint }): questions 1 & 2 check comprehension of specific verses, question 3 invites honest personal reflection
+- who, where, themes, keyVerses, application, prayer: concise legacy equivalents.`
           : isMg
-            ? `Ampidiro amin'ny teny Malagasy: famintinana mazava (andinin-tsoratra 1), fandalinana lalina (tontolon-kevitra ara-tantara, rafitra, teolojia ary fifandraisana amin'ny Filazantsara amin'ny andinin-tsoratra 2-4), IZA (olona voatonona), AIZA (toerana voatonona), LOHAHEVITRA (foto-kevitra ara-panahy), keyVerses (andininy mifandraika 2-5 amin'ny anarana boky frantsay na malagasy), fampiharana eo amin'ny fiainana andavanandro, ary vavaka fohy manetry tena.`
-            : `Inclure : un résumé narratif limpide (1 paragraphe fluide comme un bon commentaire éditorial), une étude approfondie (contexte historique, structure littéraire, portée théologique et liens avec l'Évangile en 2 à 4 paragraphes), QUI (personnages/acteurs cités), OÙ (lieux mentionnés), THÈMES (grands thèmes spirituels), versets clés parallèles (2 à 5 références), une application concrète pour la vie quotidienne, et une courte prière sobre et personnelle.`,
+            ? `Fenoy amin'ny teny Malagasy mazava ny saha JSON rehetra (afa-tsy bookName ao amin'ny relatedPassages izay tokony hampiasa anarana boky frantsay marina toy ny Genèse, 2 Samuel, Psaumes, Romains, Hébreux, Matthieu, Jean mba hisokatra mivantana ao amin'ny Baiboly):
+- summary: famintinana 1 andinin-tsoratra
+- deepStudy: fanazavana teolojika lalina 1 andinin-tsoratra
+- whatYouMightMiss: hevitra lalina 4-5 mety ho tsy voamarika ({ title, explanation })
+- teachings: fampianarana lehibe 4-5 ({ title, explanation })
+- characters: olona voatonona ({ name, role, description })
+- timeline: filaharan-javatra sy andininy ({ label, description })
+- places: toerana manan-danja ({ name, description })
+- relatedPassages: andininy mifandraika 4 ({ reference, bookName, chapter, verse, note })
+- liveIt: fampiharana azo atao 4
+- prayerFocus: vavaka fohy 1-2 fehezanteny
+- personalWord: teny fampaherezana mafana (aza milaza fa miteny amin'ny anaran'Andriamanitra)
+- reflectionQuestions: fanontaniana 3 ({ question, hint }): 2 momba ny andininy mazava, 1 momba ny fiainana manokana
+- who, where, themes, keyVerses, application, prayer.`
+            : `Remplis avec profondeur et clarté chaque champ JSON en français (ne prétends JAMAIS parler au nom de Dieu dans personalWord ou prayerFocus) :
+- summary : 1 paragraphe narratif limpide
+- deepStudy : 1 paragraphe riche d'étude approfondie (contexte historique, progression du texte, portée théologique et importance du passage)
+- whatYouMightMiss : 4 à 5 éclairages profonds ou subtils que le lecteur risque de manquer ({ title, explanation }) — détails historiques, hébreux/grecs, échos bibliques
+- teachings : 4 à 5 enseignements majeurs du chapitre ({ title, explanation })
+- characters : personnages clés ({ name, role, description })
+- timeline : déroulé / chronologie des versets ou événements ({ label, description })
+- places : lieux mentionnés et leur portée symbolique/historique ({ name, description })
+- relatedPassages : 4 passages bibliques liés ({ reference, bookName, chapter, verse, note }) avec bookName = nom canonique français exact (ex: 2 Samuel, Psaumes, Romains, Hébreux, Matthieu, Jean)
+- liveIt : 4 applications concrètes et directes pour vivre ce chapitre aujourd'hui
+- prayerFocus : 1 courte prière personnelle et sincère (1-2 phrases)
+- personalWord : 1 court mot d'encouragement chaleureux (« Une parole pour vous », 3-4 phrases sobres et bienveillantes, jamais présenté comme une prophétie divine)
+- reflectionQuestions : exactement 3 questions ({ question, hint }) : 2 questions de compréhension précises rattachées à des numéros de versets + 1 question personnelle honnête liée au thème du parcours
+- who, where, themes, keyVerses, application, prayer : équivalents concis.`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -716,6 +830,75 @@ async function createApp() {
             properties: {
               summary: { type: 'string' },
               deepStudy: { type: 'string' },
+              whatYouMightMiss: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { title: { type: 'string' }, explanation: { type: 'string' } },
+                  required: ['title', 'explanation'],
+                },
+              },
+              teachings: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { title: { type: 'string' }, explanation: { type: 'string' } },
+                  required: ['title', 'explanation'],
+                },
+              },
+              characters: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    role: { type: 'string' },
+                    description: { type: 'string' },
+                  },
+                  required: ['name', 'role', 'description'],
+                },
+              },
+              timeline: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { label: { type: 'string' }, description: { type: 'string' } },
+                  required: ['label', 'description'],
+                },
+              },
+              places: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { name: { type: 'string' }, description: { type: 'string' } },
+                  required: ['name', 'description'],
+                },
+              },
+              relatedPassages: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    reference: { type: 'string' },
+                    bookName: { type: 'string' },
+                    chapter: { type: 'integer' },
+                    verse: { type: 'integer' },
+                    note: { type: 'string' },
+                  },
+                  required: ['reference', 'bookName', 'chapter', 'verse', 'note'],
+                },
+              },
+              liveIt: { type: 'array', items: { type: 'string' } },
+              prayerFocus: { type: 'string' },
+              personalWord: { type: 'string' },
+              reflectionQuestions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { question: { type: 'string' }, hint: { type: 'string' } },
+                  required: ['question'],
+                },
+              },
               who: { type: 'array', items: { type: 'string' } },
               where: { type: 'array', items: { type: 'string' } },
               themes: { type: 'array', items: { type: 'string' } },
@@ -723,7 +906,26 @@ async function createApp() {
               application: { type: 'string' },
               prayer: { type: 'string' },
             },
-            required: ['summary', 'deepStudy', 'who', 'where', 'themes', 'keyVerses', 'application', 'prayer'],
+            required: [
+              'summary',
+              'deepStudy',
+              'whatYouMightMiss',
+              'teachings',
+              'characters',
+              'timeline',
+              'places',
+              'relatedPassages',
+              'liveIt',
+              'prayerFocus',
+              'personalWord',
+              'reflectionQuestions',
+              'who',
+              'where',
+              'themes',
+              'keyVerses',
+              'application',
+              'prayer',
+            ],
           },
         },
       });
@@ -733,9 +935,76 @@ async function createApp() {
         return res.status(502).json({ error: "Réponse vide reçue de l'assistant IA." });
       }
       const data = JSON.parse(raw);
+      const mapTitleExpl = (arr: unknown, max: number) =>
+        Array.isArray(arr)
+          ? arr
+              .slice(0, max)
+              .map((item: Record<string, unknown>) => ({
+                title: String(item?.title || '').slice(0, 140),
+                explanation: String(item?.explanation || '').slice(0, 800),
+              }))
+              .filter((x) => x.title && x.explanation)
+          : [];
+
       return res.json({
         summary: String(data.summary || '').slice(0, 3000),
         deepStudy: String(data.deepStudy || '').slice(0, 7000),
+        whatYouMightMiss: mapTitleExpl(data.whatYouMightMiss, 6),
+        teachings: mapTitleExpl(data.teachings, 6),
+        characters: Array.isArray(data.characters)
+          ? data.characters
+              .slice(0, 10)
+              .map((c: Record<string, unknown>) => ({
+                name: String(c?.name || '').slice(0, 80),
+                role: String(c?.role || '').slice(0, 80),
+                description: String(c?.description || '').slice(0, 600),
+              }))
+              .filter((c: { name: string }) => c.name)
+          : [],
+        timeline: Array.isArray(data.timeline)
+          ? data.timeline
+              .slice(0, 10)
+              .map((tItem: Record<string, unknown>) => ({
+                label: String(tItem?.label || '').slice(0, 120),
+                description: String(tItem?.description || '').slice(0, 600),
+              }))
+              .filter((tItem: { label: string }) => tItem.label)
+          : [],
+        places: Array.isArray(data.places)
+          ? data.places
+              .slice(0, 8)
+              .map((p: Record<string, unknown>) => ({
+                name: String(p?.name || '').slice(0, 100),
+                description: String(p?.description || '').slice(0, 600),
+              }))
+              .filter((p: { name: string }) => p.name)
+          : [],
+        relatedPassages: Array.isArray(data.relatedPassages)
+          ? data.relatedPassages
+              .slice(0, 8)
+              .map((r: Record<string, unknown>) => ({
+                reference: String(r?.reference || '').slice(0, 100),
+                bookName: String(r?.bookName || '').slice(0, 60),
+                chapter: Math.max(1, Math.round(Number(r?.chapter) || 1)),
+                verse: Math.max(1, Math.round(Number(r?.verse) || 1)),
+                note: String(r?.note || '').slice(0, 500),
+              }))
+              .filter((r: { reference: string }) => r.reference)
+          : [],
+        liveIt: Array.isArray(data.liveIt)
+          ? data.liveIt.slice(0, 6).map((s: unknown) => String(s).slice(0, 400)).filter(Boolean)
+          : [],
+        prayerFocus: String(data.prayerFocus || data.prayer || '').slice(0, 1000),
+        personalWord: String(data.personalWord || '').slice(0, 1600),
+        reflectionQuestions: Array.isArray(data.reflectionQuestions)
+          ? data.reflectionQuestions
+              .slice(0, 5)
+              .map((q: Record<string, unknown>) => ({
+                question: String(q?.question || '').slice(0, 500),
+                hint: String(q?.hint || '').slice(0, 200),
+              }))
+              .filter((q: { question: string }) => q.question)
+          : [],
         who: Array.isArray(data.who) ? data.who.slice(0, 12).map((s: unknown) => String(s).slice(0, 60)) : [],
         where: Array.isArray(data.where) ? data.where.slice(0, 10).map((s: unknown) => String(s).slice(0, 60)) : [],
         themes: Array.isArray(data.themes) ? data.themes.slice(0, 8).map((s: unknown) => String(s).slice(0, 60)) : [],
@@ -750,7 +1019,7 @@ async function createApp() {
     }
   });
 
-  // 9. AI Bible Concordance (semantic & thematic verse lookup)
+  // 9. AI Bible Concordance (semantic, thematic & verse-linked cross-references)
   app.post('/api/ai/concordance', async (req, res) => {
     if (!process.env.GEMINI_API_KEY) {
       return res.status(503).json({
@@ -763,16 +1032,23 @@ async function createApp() {
       return res.status(400).json({ error: 'Requête de concordance invalide.' });
     }
 
-    const { query, language = 'fr' } = parsed.data;
+    const { query, language = 'fr', mode = 'theme', verseReference = '', verseText = '' } = parsed.data;
     const isEn = language === 'en';
     const isMg = language === 'mg';
+    const isVerseMode = mode === 'verse' || Boolean(verseReference.trim());
 
     try {
-      const prompt = isEn
-        ? `Build a concise biblical concordance for the topic, word, or question: "${query}". Provide a crisp theological definition, an optional Strong's hint (Greek/Hebrew term if helpful), and 8 to 10 verified canonical Bible references spread across Old and New Testaments with exact French canonical book names (e.g., Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques).`
-        : isMg
-          ? `Manaova concordance (lisitr'andininy) ara-baiboly mazava ho an'ny lohahevitra na teny: "${query}" amin'ny teny Malagasy. Omeo famaritana fohy, torohevitra Strong's raha ilaina, ary andinin-tsoratra 8 hatramin'ny 10 (ampiasao ny anarana boky frantsay marina ao amin'ny saha bookName toy ny Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques mba hahafahan'ny fampiharana manokatra azy).`
-          : `Construis une concordance biblique rigoureuse pour le thème, mot ou besoin : « ${query} ». Fournis une brève définition biblique, un indice Strong’s éventuel (mot hébreu/grec si pertinent), et 8 à 10 références bibliques canoniques réelles réparties entre l’Ancien et le Nouveau Testament avec le nom exact du livre en français (ex: Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Éphésiens, Philippiens, Hébreux, Jacques). Pour chaque entrée, donne un court extrait fidèle ou résumé du verset et pourquoi il éclaire la recherche.`;
+      const prompt = isVerseMode
+        ? isEn
+          ? `Find 8 to 10 verified canonical Bible cross-references (parallel passages, Old Testament roots, New Testament echoes, fulfillments) directly linked to ${verseReference || query}.${verseText ? `\nVerse text: """${verseText.slice(0, 1200)}"""` : ''}\nProvide a concise synthesis of the verse's central thread, an optional Strong's hint, and exact French canonical book names in bookName (e.g., Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques).`
+          : isMg
+            ? `Mitadiava andinin-tsoratra 8 hatramin'ny 10 mifandraika mivantana (parallel passages, fototra Testamenta Taloha, fanehoana Testamenta Vaovao) amin'ny ${verseReference || query}.${verseText ? `\nAndininy: """${verseText.slice(0, 1200)}"""` : ''}\nAmpiasao ny anarana boky frantsay marina ao amin'ny saha bookName (toy ny Genèse, Psaumes, Romains, Hébreux, Matthieu, Jean).`
+            : `Trouve 8 à 10 passages bibliques directement liés (parallèles, citations/échos entre Ancien et Nouveau Testament, accomplissements, contrastes éclairants) au verset : « ${verseReference || query} ».${verseText ? `\nTexte du verset : """${verseText.slice(0, 1200)}"""` : ''}\nIndique le fil théologique central dans definition, un indice Strong’s éventuel dans strongHint, et utilise strictement les noms canoniques français exacts dans bookName (ex: Genèse, 2 Samuel, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Éphésiens, Philippiens, Hébreux, Jacques).`
+        : isEn
+          ? `Build a concise biblical concordance for the topic, word, or question: "${query}". Provide a crisp theological definition, an optional Strong's hint (Greek/Hebrew term if helpful), and 8 to 10 verified canonical Bible references spread across Old and New Testaments with exact French canonical book names (e.g., Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques).`
+          : isMg
+            ? `Manaova concordance (lisitr'andininy) ara-baiboly mazava ho an'ny lohahevitra na teny: "${query}" amin'ny teny Malagasy. Omeo famaritana fohy, torohevitra Strong's raha ilaina, ary andinin-tsoratra 8 hatramin'ny 10 (ampiasao ny anarana boky frantsay marina ao amin'ny saha bookName toy ny Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Philippiens, Hébreux, Jacques mba hahafahan'ny fampiharana manokatra azy).`
+            : `Construis une concordance biblique rigoureuse pour le thème, mot ou besoin : « ${query} ». Fournis une brève définition biblique, un indice Strong’s éventuel (mot hébreu/grec si pertinent), et 8 à 10 références bibliques canoniques réelles réparties entre l’Ancien et le Nouveau Testament avec le nom exact du livre en français (ex: Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Éphésiens, Philippiens, Hébreux, Jacques). Pour chaque entrée, donne un court extrait fidèle ou résumé du verset et pourquoi il éclaire la recherche.`;
 
       const interaction = await ai.interactions.create({
         model: MODEL,

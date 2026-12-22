@@ -1,11 +1,19 @@
-import { useState, type FormEvent } from 'react';
-import { Check, Minus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Check, Clock, Flame, Minus, Pencil, Plus, Timer, Trash2, X } from 'lucide-react';
 import {
   formatFrenchDate,
   GOAL_CATEGORIES,
   GOAL_STATUS_LABELS,
+  todayIso,
 } from '../lib/constants';
 import { CategorySelect } from '../components/CategorySelect';
+import {
+  computeFocusStreak,
+  GoalFocusTimer,
+  loadGoalSessions,
+  saveGoalSessions,
+  type GoalFocusSession,
+} from '../components/GoalFocusTimer';
 import { useSectionCategories } from '../lib/customCategories';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { GoalCategory, GoalStatus, SpiritualGoal } from '../lib/types';
@@ -28,6 +36,9 @@ export function GoalsView() {
   const [editing, setEditing] = useState<SpiritualGoal | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<GoalFocusSession[]>(() => loadGoalSessions());
+  const [showTimer, setShowTimer] = useState(false);
+  const [timerGoalId, setTimerGoalId] = useState<string>('');
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<string>('bible');
@@ -116,6 +127,46 @@ export function GoalsView() {
   const activeCount = goals.filter((g) => g.status === 'active').length;
   const completedCount = goals.filter((g) => g.status === 'completed').length;
 
+  const today = todayIso();
+  const todaySessions = useMemo(
+    () => sessions.filter((s) => s.date === today),
+    [sessions, today]
+  );
+  const todayFocusMinutes = useMemo(
+    () => todaySessions.reduce((acc, s) => acc + s.durationMinutes, 0),
+    [todaySessions]
+  );
+  const focusStreak = useMemo(() => computeFocusStreak(sessions), [sessions]);
+  const totalPomodoros = useMemo(
+    () => sessions.filter((s) => s.mode === 'pomodoro').length,
+    [sessions]
+  );
+
+  const handleSessionCompleted = async (session: GoalFocusSession, incrementGoal: boolean) => {
+    setSessions((prev) => {
+      const next = [session, ...prev];
+      saveGoalSessions(next);
+      return next;
+    });
+    if (incrementGoal && session.goalId) {
+      const target = goals.find((g) => g.id === session.goalId);
+      if (target) {
+        await updateGoalProgress(target, target.currentValue + 1);
+      }
+    }
+    showToast(
+      `Session enregistrée (${session.durationMinutes} min)${incrementGoal && session.goalId ? ' · objectif +1 !' : '.'}`
+    );
+  };
+
+  const handleDeleteSession = (id: string) => {
+    setSessions((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      saveGoalSessions(next);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-6 pb-10">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -127,15 +178,86 @@ export function GoalsView() {
             {activeCount} en cours · {completedCount} atteint{completedCount > 1 ? 's' : ''} · {goals.length} au total
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A5F] text-white dark:bg-[#7EA6D8] dark:text-[#111316] text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nouvel objectif</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setTimerGoalId('');
+              setShowTimer((v) => !v);
+            }}
+            className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              showTimer
+                ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] hover:border-[var(--app-accent)]'
+            }`}
+          >
+            <Timer className="w-4 h-4" />
+            <span>Pomodoro & Session</span>
+          </button>
+          <button
+            type="button"
+            onClick={openNew}
+            className="app-accent-btn inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nouvel objectif</span>
+          </button>
+        </div>
       </div>
+
+      {/* Habit & Focus KPI Strip */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
+            <Clock className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            Focus aujourd’hui
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
+            {todayFocusMinutes} min
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
+            <Check className="h-3.5 w-3.5 text-emerald-600" />
+            Sessions du jour
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
+            {todaySessions.length}
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
+            <Flame className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+            Série d’habitudes
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
+            {focusStreak} j
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
+            <Timer className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            Pomodoros cumulés
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
+            {totalPomodoros}
+          </p>
+        </div>
+      </div>
+
+      {/* Expandable Pomodoro & Free Session Widget */}
+      {showTimer && (
+        <GoalFocusTimer
+          goals={goals}
+          sessions={sessions}
+          initialGoalId={timerGoalId}
+          onSessionCompleted={(s, inc) => {
+            void handleSessionCompleted(s, inc);
+          }}
+          onDeleteSession={handleDeleteSession}
+          onClose={() => setShowTimer(false)}
+        />
+      )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3 pb-4 border-b border-[#E4DFD6] dark:border-[#2A2F38]">
@@ -455,7 +577,7 @@ export function GoalsView() {
                     />
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => updateGoalProgress(goal, goal.currentValue - 1)}
@@ -469,10 +591,31 @@ export function GoalsView() {
                         type="button"
                         onClick={() => updateGoalProgress(goal, goal.currentValue + 1)}
                         aria-label="Augmenter la progression"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E4DFD6] dark:border-[#2A2F38] text-xs font-medium text-[#1C1917] dark:text-[#F2EFEA] hover:border-[#1E3A5F] dark:hover:border-[#7EA6D8] cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E4DFD6] dark:border-[#2A2F38] text-xs font-medium text-[#1C1917] dark:text-[#F2EFEA] hover:border-[var(--app-accent)] cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>1 {goal.unit || ''}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTimerGoalId(goal.id);
+                          setShowTimer(true);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        title="Lancer une session Pomodoro pour cet objectif"
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)] cursor-pointer"
+                      >
+                        <Timer className="h-3.5 w-3.5" />
+                        <span>
+                          Session
+                          {(() => {
+                            const mins = sessions
+                              .filter((s) => s.goalId === goal.id)
+                              .reduce((acc, s) => acc + s.durationMinutes, 0);
+                            return mins > 0 ? ` (${mins}m)` : '';
+                          })()}
+                        </span>
                       </button>
                     </div>
                     {goal.status !== 'completed' ? (

@@ -451,6 +451,69 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReadingPlanState(data, userId, planId) {
+      return data.keys().hasAll(['ownerId', 'planId', 'name', 'durationDays', 'isActive', 'completedDays', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'planId', 'name', 'description', 'durationDays',
+          'isCustom', 'isAiGenerated', 'themeId', 'customBookNumber',
+          'isActive', 'completedDays', 'checkDates', 'days',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.planId == planId
+        && data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && optStr(data, 'description', 400)
+        && (data.durationDays is int || data.durationDays is float) && data.durationDays >= 1 && data.durationDays <= 366
+        && optBool(data, 'isCustom')
+        && optBool(data, 'isAiGenerated')
+        && optStr(data, 'themeId', 60)
+        && optNum(data, 'customBookNumber', 1, 2000)
+        && data.isActive is bool
+        && data.completedDays is list
+        && data.completedDays.size() <= 366
+        && (data.completedDays.size() == 0 || ((data.completedDays[0] is int || data.completedDays[0] is float) && data.completedDays[0] >= 1 && data.completedDays[0] <= 366))
+        && (!('checkDates' in data) || (
+          data.checkDates is list
+          && data.checkDates.size() <= 366
+          && (data.checkDates.size() == 0 || (data.checkDates[0] is string && data.checkDates[0].size() == 10))
+        ))
+        && (!('days' in data) || (
+          data.days is list
+          && data.days.size() <= 31
+          && (data.days.size() == 0 || data.days[0] is map)
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReadingPlanNote(data, userId) {
+      return data.keys().hasAll(['ownerId', 'planId', 'day', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'planId', 'day', 'note', 'answers',
+          'feedbacks', 'encouragement', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.planId is string && data.planId.size() >= 1 && data.planId.size() <= 128
+        && (data.day is int || data.day is float) && data.day >= 1 && data.day <= 366
+        && optStr(data, 'note', 4000)
+        && (!('answers' in data) || (
+          data.answers is list
+          && data.answers.size() <= 6
+          && (data.answers.size() == 0 || (data.answers[0] is string && data.answers[0].size() <= 2000))
+        ))
+        && (!('feedbacks' in data) || (
+          data.feedbacks is list
+          && data.feedbacks.size() <= 6
+          && (data.feedbacks.size() == 0 || (data.feedbacks[0] is string && data.feedbacks[0].size() <= 2000))
+        ))
+        && optStr(data, 'encouragement', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // User profile & private settings (strictly owner-only, no listing)
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
@@ -844,6 +907,51 @@ service cloud.firestore {
             ]))
           );
         allow delete: if isValidId(userId) && isValidId(affirmationId) && isOwner(userId);
+      }
+
+      // Reading Plans progress & custom/AI plan definitions
+      match /readingPlans/{planId} {
+        allow get: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(planId)
+          && isOwner(userId)
+          && isValidReadingPlanState(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(planId)
+          && isOwner(userId)
+          && isValidReadingPlanState(incoming(), userId, planId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().planId == existing().planId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'isActive', 'completedDays', 'checkDates', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(planId) && isOwner(userId);
+      }
+
+      // Reading Plan day notes, reflection answers & AI feedback
+      match /readingPlanNotes/{noteId} {
+        allow get: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && isValidReadingPlanNote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(noteId)
+          && isOwner(userId)
+          && isValidReadingPlanNote(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().planId == existing().planId
+          && incoming().day == existing().day
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'note', 'answers', 'feedbacks', 'encouragement', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(noteId) && isOwner(userId);
       }
     }
   }

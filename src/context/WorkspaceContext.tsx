@@ -63,6 +63,7 @@ import { generateDocId, GOAL_CATEGORIES, PRAYER_STATUS_LABELS, todayIso } from '
 import { deleteEpubFile } from '../lib/epub';
 import { deleteBibleData } from '../lib/bible';
 import { deleteAudioBlob } from '../lib/audio';
+import { applyCustomThemeVars, loadCustomThemePrefs } from '../lib/themePrefs';
 import type {
   Affirmation,
   AiConversation,
@@ -365,6 +366,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     } else {
       root.classList.remove('dark');
     }
+    applyCustomThemeVars(loadCustomThemePrefs(), isDarkAppTheme(appTheme));
     try {
       localStorage.setItem(APP_THEME_KEY, appTheme);
       localStorage.setItem('ese_theme', isDarkAppTheme(appTheme) ? 'dark' : 'light');

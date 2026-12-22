@@ -17,6 +17,7 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -52,6 +53,16 @@ import {
   getDefaultMotivationVerses,
   useMotivationBannerPrefs,
 } from '../lib/motivationVerses';
+import {
+  ACCENT_SWATCHES,
+  applyCustomThemeVars,
+  GOLD_SWATCHES,
+  loadCustomThemePrefs,
+  resetCustomThemePrefs,
+  saveCustomThemePrefs,
+  type BibleBarStyle,
+  type CustomThemePrefs,
+} from '../lib/themePrefs';
 import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
 import { MarkdownText } from '../components/MarkdownText';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -137,6 +148,17 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
   const r2FileInputRef = useRef<HTMLInputElement>(null);
   const [r2Files, setR2Files] = useState<CloudflareR2FileItem[]>([]);
   const [r2Usage, setR2Usage] = useState<CloudflareR2Usage | null>(null);
+  const [customTheme, setCustomTheme] = useState<CustomThemePrefs>(() => loadCustomThemePrefs());
+  const isCurrentThemeDark = appTheme === 'night' || appTheme === 'obsidian';
+
+  const updateCustomTheme = (patch: Partial<CustomThemePrefs>) => {
+    setCustomTheme((prev) => {
+      const next = { ...prev, ...patch };
+      saveCustomThemePrefs(next);
+      applyCustomThemeVars(next, isCurrentThemeDark);
+      return next;
+    });
+  };
   const [r2Busy, setR2Busy] = useState(false);
   const [r2Error, setR2Error] = useState<string | null>(null);
   const [r2LoadedOnce, setR2LoadedOnce] = useState(false);
@@ -537,6 +559,175 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
               </button>
             );
           })}
+        </div>
+
+        {/* Custom Theme Personalization */}
+        <div className="space-y-4 border-t border-[var(--app-border)] pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Palette className="h-4 w-4 text-[var(--app-accent)]" />
+              <h3 className="font-serif text-lg font-medium text-[var(--app-ink)]">
+                Personnaliser ce thème
+              </h3>
+            </div>
+            {(customTheme.accentColor ||
+              customTheme.goldColor ||
+              customTheme.bgColor ||
+              customTheme.bibleBarStyle !== 'surface') && (
+              <button
+                type="button"
+                onClick={() => {
+                  const reset = resetCustomThemePrefs(isCurrentThemeDark);
+                  setCustomTheme(reset);
+                  showToast('Couleurs d’origine du thème restaurées.');
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Réinitialiser
+              </button>
+            )}
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {/* Accent Color */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[var(--app-ink-muted)]">
+                Couleur d’accent principale
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {ACCENT_SWATCHES.map((sw) => {
+                  const selected = customTheme.accentColor.toLowerCase() === sw.color.toLowerCase();
+                  return (
+                    <button
+                      key={sw.color}
+                      type="button"
+                      title={sw.label}
+                      onClick={() => updateCustomTheme({ accentColor: sw.color })}
+                      className={`h-7 w-7 cursor-pointer rounded-full border transition ${
+                        selected ? 'ring-2 ring-[var(--app-ink)] ring-offset-2' : 'border-black/15'
+                      }`}
+                      style={{ backgroundColor: sw.color }}
+                      aria-label={sw.label}
+                    />
+                  );
+                })}
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-[11px] text-[var(--app-ink)]">
+                  <input
+                    type="color"
+                    value={customTheme.accentColor || '#1E3A5F'}
+                    onChange={(e) => updateCustomTheme({ accentColor: e.target.value })}
+                    className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  <span>Libre</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Secondary / Gold Color */}
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[var(--app-ink-muted)]">
+                Couleur secondaire (or & repères)
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {GOLD_SWATCHES.map((sw) => {
+                  const selected = customTheme.goldColor.toLowerCase() === sw.color.toLowerCase();
+                  return (
+                    <button
+                      key={sw.color}
+                      type="button"
+                      title={sw.label}
+                      onClick={() => updateCustomTheme({ goldColor: sw.color })}
+                      className={`h-7 w-7 cursor-pointer rounded-full border transition ${
+                        selected ? 'ring-2 ring-[var(--app-ink)] ring-offset-2' : 'border-black/15'
+                      }`}
+                      style={{ backgroundColor: sw.color }}
+                      aria-label={sw.label}
+                    />
+                  );
+                })}
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-[11px] text-[var(--app-ink)]">
+                  <input
+                    type="color"
+                    value={customTheme.goldColor || '#8B6D3B'}
+                    onChange={(e) => updateCustomTheme({ goldColor: e.target.value })}
+                    className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+                  />
+                  <span>Libre</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Bible Top/Bottom Bar Style */}
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-[var(--app-ink-muted)]">
+              Style des bandeaux de la Bible (haut & bas)
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {(
+                [
+                  ['surface', 'Assorti au thème (recommandé)'],
+                  ['accent', 'Couleur d’accent'],
+                  ['dark', 'Contraste sombre'],
+                ] as [BibleBarStyle, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => updateCustomTheme({ bibleBarStyle: id })}
+                  className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                    customTheme.bibleBarStyle === id
+                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                      : 'border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Live mini bar preview */}
+            <div className="bible-themed-bar mt-2 flex h-10 items-center justify-between rounded-xl px-3 text-xs shadow-xs">
+              <span className="bible-bar-btn rounded-md px-2 py-1 text-[10px] font-semibold">
+                ‹ Retour · Bible
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="bible-bar-arrow inline-flex h-6 w-6 items-center justify-center rounded text-[11px] font-bold">
+                  ←
+                </span>
+                <span className="bible-bar-btn rounded px-2 py-0.5 text-[10px] font-bold">
+                  GEN 1:1
+                </span>
+                <span className="bible-bar-arrow inline-flex h-6 w-6 items-center justify-center rounded text-[11px] font-bold">
+                  →
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Background Tint */}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="text-[var(--app-ink-muted)]">Fond personnalisé (optionnel) :</span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1 text-[11px] text-[var(--app-ink)]">
+              <input
+                type="color"
+                value={customTheme.bgColor || (isCurrentThemeDark ? '#111316' : '#FBF9F5')}
+                onChange={(e) => updateCustomTheme({ bgColor: e.target.value })}
+                className="h-5 w-5 cursor-pointer border-0 bg-transparent p-0"
+              />
+              <span>{customTheme.bgColor || 'Par défaut'}</span>
+            </label>
+            {customTheme.bgColor && (
+              <button
+                type="button"
+                onClick={() => updateCustomTheme({ bgColor: '' })}
+                className="cursor-pointer text-[11px] text-[var(--app-ink-muted)] underline"
+              >
+                Retirer le fond
+              </button>
+            )}
+          </div>
         </div>
       </section>
 

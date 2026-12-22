@@ -33,6 +33,9 @@ export interface MySwordCommentEntry {
 export const BIBLE_DOWNLOAD_FOLDER_URL =
   'https://drive.google.com/drive/folders/11ELgfBrQfHBam8d5IUnzvBe9tpd6Orh-?usp=drive_link';
 
+export const BUNDLED_EASTON_URL = '/assets/aistudio/eastons_d5859de2.txt';
+export const BUNDLED_EASTON_ID = 'ms_bundled_easton_dict';
+
 const DB_NAME = 'ecole_saint_esprit_mysword_v1';
 const DB_VERSION = 1;
 const META_STORE = 'meta';
@@ -165,6 +168,15 @@ function readDetails(db: Database, tables: string[], fallbackTitle: string) {
   return { title, abbreviation, description };
 }
 
+function escapeAttr(val: string): string {
+  return val
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 function cleanRawMySwordMarkup(raw: string): string {
   // Replace MySword bracket tags / line breaks into clean HTML before sanitization
   let s = raw
@@ -180,6 +192,23 @@ function cleanRawMySwordMarkup(raw: string): string {
     .replace(/<FR>([\s\S]*?)<Fr>/gi, '<span>$1</span>')
     .replace(/<W([HG]\d+)>/gi, ' [$1] ')
     .replace(/<RX\s+([^>]+)>/gi, ' ($1) ');
+
+  // Convert internal MySword Bible references (#bBook.Chapter.Verse[-End]) into safe interactive spans
+  s = s.replace(
+    /<a\b[^>]*href=["']#b(\d{1,2})\.(\d{1,3})\.(\d{1,3})(?:-[\d.]+)?["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_, b: string, c: string, v: string, label: string) =>
+      `<span data-ms-bible="${b}.${c}.${v}">${label}</span>`
+  );
+
+  // Convert internal MySword dictionary cross-references (#dTerm) into safe interactive spans
+  s = s.replace(
+    /<a\b[^>]*href=["']#d([^"'<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_, rawTerm: string, label: string) => {
+      const cleaned = rawTerm.replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!cleaned) return label;
+      return `<span data-ms-dict="${escapeAttr(cleaned)}">${label}</span>`;
+    }
+  );
 
   // Convert bare newlines to <br> if entry looks like plain text
   if (!/<(p|br|div|h[1-6]|li|ul|ol)\b/i.test(s) && s.includes('\n')) {
@@ -219,7 +248,7 @@ export function sanitizeMySwordHtml(raw: string): string {
       'th',
       'td',
     ],
-    ALLOWED_ATTR: [],
+    ALLOWED_ATTR: ['data-ms-bible', 'data-ms-dict'],
   });
 }
 
@@ -238,10 +267,37 @@ export function stripHtmlToPlainText(raw: string): string {
     .trim();
 }
 
+export interface ImportMySwordOptions {
+  fixedId?: string;
+  overrideTitle?: string;
+  overrideAbbreviation?: string;
+  overrideDescription?: string;
+}
+
 export async function importMySwordFile(file: File): Promise<MySwordModuleMeta> {
   const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
+  return importMySwordBytes(new Uint8Array(buffer), file.name, file.size);
+}
 
+export async function importMySwordFromUrl(
+  url: string,
+  fileName: string,
+  options?: ImportMySwordOptions
+): Promise<MySwordModuleMeta> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`Impossible de charger le module intégré (HTTP ${res.status}).`);
+  }
+  const buffer = await res.arrayBuffer();
+  return importMySwordBytes(new Uint8Array(buffer), fileName, buffer.byteLength, options);
+}
+
+export async function importMySwordBytes(
+  bytes: Uint8Array,
+  fileName: string,
+  sizeBytes: number,
+  options?: ImportMySwordOptions
+): Promise<MySwordModuleMeta> {
   // Verify SQLite header ("SQLite format 3\0")
   const header = new TextDecoder().decode(bytes.slice(0, 15));
   if (!header.startsWith('SQLite format 3')) {
@@ -254,14 +310,17 @@ export async function importMySwordFile(file: File): Promise<MySwordModuleMeta> 
   const db = new SQL.Database(bytes);
   try {
     const tables = getTableNames(db);
-    const lowerFile = file.name.toLowerCase();
-    const baseName = file.name
+    const lowerFile = fileName.toLowerCase();
+    const baseName = fileName
       .replace(/\.(dct|cmt|bbl)\.mybible$/i, '')
-      .replace(/\.(mybible|dct|cmt|sqlite3?|db)$/i, '')
+      .replace(/\.(mybible|dct|cmt|sqlite3?|db|txt)$/i, '')
       .replace(/[_-]+/g, ' ')
       .trim();
 
     const details = readDetails(db, tables, baseName || 'Module MySword');
+    const finalTitle = options?.overrideTitle || details.title;
+    const finalAbbreviation = options?.overrideAbbreviation || details.abbreviation;
+    const finalDescription = options?.overrideDescription ?? details.description;
 
     const dictTable = findTable(tables, ['Dictionary', 'Entries', 'Lexicon', 'Topics']);
     const cmtTable = findTable(tables, ['Bible', 'Commentary', 'Commentaries']);
@@ -287,7 +346,9 @@ export async function importMySwordFile(file: File): Promise<MySwordModuleMeta> 
       );
     }
 
-    const id = `ms_${detectedKind}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const id =
+      options?.fixedId ||
+      `ms_${detectedKind}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
     if (detectedKind === 'dictionary' && dictTable) {
       const safe = dictTable.replace(/"/g, '""');
@@ -322,13 +383,13 @@ export async function importMySwordFile(file: File): Promise<MySwordModuleMeta> 
       const meta: MySwordModuleMeta = {
         id,
         kind: 'dictionary',
-        title: details.title,
-        abbreviation: details.abbreviation,
-        description: details.description,
-        fileName: file.name,
+        title: finalTitle,
+        abbreviation: finalAbbreviation,
+        description: finalDescription,
+        fileName,
         entryCount: entries.length,
         importedAt: Date.now(),
-        sizeBytes: file.size,
+        sizeBytes,
       };
       await saveModule(meta, entries);
       return meta;
@@ -384,13 +445,13 @@ export async function importMySwordFile(file: File): Promise<MySwordModuleMeta> 
       const meta: MySwordModuleMeta = {
         id,
         kind: 'commentary',
-        title: details.title,
-        abbreviation: details.abbreviation,
-        description: details.description,
-        fileName: file.name,
+        title: finalTitle,
+        abbreviation: finalAbbreviation,
+        description: finalDescription,
+        fileName,
         entryCount: entries.length,
         importedAt: Date.now(),
-        sizeBytes: file.size,
+        sizeBytes,
       };
       await saveModule(meta, entries);
       return meta;
@@ -504,6 +565,17 @@ export function searchDictEntries(
   }
 
   return [...prefixMatches, ...wordMatches].slice(0, limit);
+}
+
+export function findDictEntryByTerm(
+  entries: MySwordDictEntry[],
+  term: string
+): MySwordDictEntry | null {
+  const norm = normalizeWord(term);
+  if (!norm) return null;
+  const exact = entries.find((e) => e.wordNorm === norm);
+  if (exact) return exact;
+  return entries.find((e) => e.wordNorm.startsWith(norm)) || null;
 }
 
 export function lookupCommentsForChapter(

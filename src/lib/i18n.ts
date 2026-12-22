@@ -64,6 +64,9 @@ export interface TranslationDict {
     installMgFr: string;
     installKjv: string;
     installStrongs: string;
+    installEaston: string;
+    eastonTitle: string;
+    eastonDesc: string;
     installedLabel: string;
     installingLabel: string;
   };
@@ -164,6 +167,10 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       installMgFr: 'Installer MG & FR (61 770 v.)',
       installKjv: 'Installer KJV Strong’s (31 102 v.)',
       installStrongs: 'Installer Lexique Strong’s (12 040)',
+      installEaston: 'Installer Dictionnaire Easton (3 965)',
+      eastonTitle: 'Easton’s Illustrated Bible Dictionary (1897)',
+      eastonDesc:
+        '3 965 définitions bibliques (en anglais) avec 24 000+ renvois versets cliquables et liens croisés hors ligne.',
       installedLabel: 'Installé',
       installingLabel: 'Installation…',
     },
@@ -262,6 +269,10 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       installMgFr: 'Hampiditra MG & FR (61 770 and.)',
       installKjv: 'Hampiditra KJV Strong’s (31 102 and.)',
       installStrongs: 'Hampiditra Diksionera Strong’s (12 040)',
+      installEaston: 'Hampiditra Diksionera Easton (3 965)',
+      eastonTitle: 'Easton’s Illustrated Bible Dictionary (1897)',
+      eastonDesc:
+        'Famaritana ara-baiboly 3 965 (teny anglisy) misy rohy andininy mihoatra ny 24 000 azo tsindriana tsy mila aterineto.',
       installedLabel: 'Tafiditra',
       installingLabel: 'Eo am-pampidirana…',
     },

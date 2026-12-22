@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookA,
+  Check,
   Loader2,
   MessageSquareText,
   Search,
@@ -9,11 +11,16 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import {
+  BUNDLED_EASTON_ID,
+  BUNDLED_EASTON_URL,
   deleteMySwordModule,
+  findDictEntryByTerm,
   importMySwordFile,
+  importMySwordFromUrl,
   listMySwordModules,
   loadMySwordEntries,
   lookupCommentsForChapter,
+  mySwordBookToCanonical,
   sanitizeMySwordHtml,
   searchDictEntries,
   stripHtmlToPlainText,
@@ -28,6 +35,8 @@ interface MySwordModulesPanelProps {
   chapter: number;
   selectedVerse?: number | null;
   defaultSubTab?: 'dictionary' | 'commentary';
+  refreshKey?: number;
+  onOpenBibleRef?: (bookNumber: number, chapter: number, verse: number) => void;
   onNotify?: (msg: string) => void;
   onModulesChanged?: (modules: MySwordModuleMeta[]) => void;
 }
@@ -44,6 +53,8 @@ export function MySwordModulesPanel({
   chapter,
   selectedVerse,
   defaultSubTab,
+  refreshKey,
+  onOpenBibleRef,
   onNotify,
   onModulesChanged,
 }: MySwordModulesPanelProps) {
@@ -53,6 +64,7 @@ export function MySwordModulesPanel({
   const [modules, setModules] = useState<MySwordModuleMeta[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [importing, setImporting] = useState(false);
+  const [installingEaston, setInstallingEaston] = useState(false);
   const [subTab, setSubTab] = useState<'dictionary' | 'commentary'>(
     defaultSubTab || 'dictionary'
   );
@@ -63,6 +75,7 @@ export function MySwordModulesPanel({
   const [dictLoading, setDictLoading] = useState(false);
   const [dictQuery, setDictQuery] = useState('');
   const [selectedWord, setSelectedWord] = useState<MySwordDictEntry | null>(null);
+  const [wordHistory, setWordHistory] = useState<MySwordDictEntry[]>([]);
 
   // Commentary state
   const [activeCmtId, setActiveCmtId] = useState<string>('');
@@ -104,10 +117,18 @@ export function MySwordModulesPanel({
     }
   };
 
+  const hasBundledEaston = useMemo(
+    () =>
+      modules.some(
+        (m) => m.id === BUNDLED_EASTON_ID || m.abbreviation.toLowerCase() === 'easton'
+      ),
+    [modules]
+  );
+
   useEffect(() => {
     refreshModules();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refreshKey]);
 
   useEffect(() => {
     if (defaultSubTab) setSubTab(defaultSubTab);
@@ -118,9 +139,11 @@ export function MySwordModulesPanel({
     if (!activeDictId) {
       setDictEntries([]);
       setSelectedWord(null);
+      setWordHistory([]);
       return;
     }
     setDictLoading(true);
+    setWordHistory([]);
     loadMySwordEntries<MySwordDictEntry[]>(activeDictId)
       .then((list) => {
         const items = list || [];
@@ -168,6 +191,66 @@ export function MySwordModulesPanel({
       );
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleInstallEaston = async () => {
+    setInstallingEaston(true);
+    try {
+      const meta = await importMySwordFromUrl(
+        BUNDLED_EASTON_URL,
+        'eastons.dct.mybible',
+        {
+          fixedId: BUNDLED_EASTON_ID,
+          overrideTitle: 'Easton’s Illustrated Bible Dictionary',
+          overrideAbbreviation: 'Easton',
+        }
+      );
+      await refreshModules();
+      setActiveDictId(meta.id);
+      setSubTab('dictionary');
+      onNotify?.(
+        `« ${meta.title} » installé (${meta.entryCount.toLocaleString('fr-FR')} entrées).`
+      );
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors de l’installation du dictionnaire Easton.'
+      );
+    } finally {
+      setInstallingEaston(false);
+    }
+  };
+
+  const handleRichTextClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = (e.target as HTMLElement).closest('[data-ms-bible], [data-ms-dict]');
+    if (!target) return;
+
+    const bibleAttr = target.getAttribute('data-ms-bible');
+    if (bibleAttr) {
+      const match = bibleAttr.match(/^(\d{1,2})\.(\d{1,3})\.(\d{1,3})$/);
+      if (match && onOpenBibleRef) {
+        const bCanonical = mySwordBookToCanonical(Number(match[1]));
+        const ch = Math.max(1, Number(match[2]));
+        const vs = Math.max(1, Number(match[3]));
+        onOpenBibleRef(bCanonical, ch, vs);
+      }
+      return;
+    }
+
+    const dictAttr = target.getAttribute('data-ms-dict');
+    if (dictAttr && dictEntries.length > 0) {
+      const found = findDictEntryByTerm(dictEntries, dictAttr);
+      if (found) {
+        if (selectedWord && selectedWord.word !== found.word) {
+          setWordHistory((prev) => [...prev.slice(-19), selectedWord]);
+        }
+        setSelectedWord(found);
+      } else {
+        setDictQuery(dictAttr);
+        onNotify?.(`Terme « ${dictAttr} » non trouvé exactement — filtré dans la liste.`);
+      }
     }
   };
 
@@ -264,15 +347,46 @@ export function MySwordModulesPanel({
           <span>Chargement des modules…</span>
         </div>
       ) : subTab === 'dictionary' ? (
-        dictModules.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-surface)] p-8 text-center text-xs text-[var(--app-ink-muted)]">
-            <BookA className="mx-auto mb-2 h-7 w-7 opacity-45" />
-            <p>{t.common.noModules}</p>
-            <p className="mt-1 text-[11px]">
-              Formats compatibles : <strong>.dct.mybible</strong>, <strong>.dct</strong>, <strong>.sqlite</strong>
-            </p>
-          </div>
-        ) : (
+        <>
+          {!hasBundledEaston && (
+            <div className="flex flex-col gap-3 rounded-xl border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)]/35 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="font-serif text-base font-semibold text-[var(--app-ink)]">
+                  {t.bible.eastonTitle}
+                </p>
+                <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+                  {t.bible.eastonDesc}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={installingEaston}
+                onClick={handleInstallEaston}
+                className="app-accent-btn inline-flex min-h-[38px] shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold disabled:opacity-65"
+              >
+                {installingEaston ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : hasBundledEaston ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <BookA className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {installingEaston ? t.bible.installingLabel : t.bible.installEaston}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {dictModules.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-surface)] p-8 text-center text-xs text-[var(--app-ink-muted)]">
+              <BookA className="mx-auto mb-2 h-7 w-7 opacity-45" />
+              <p>{t.common.noModules}</p>
+              <p className="mt-1 text-[11px]">
+                Formats compatibles : <strong>.dct.mybible</strong>, <strong>.dct</strong>, <strong>.sqlite</strong>
+              </p>
+            </div>
+          ) : (
           <div className="space-y-3">
             {/* Active Dictionary Selector */}
             <div className="flex flex-wrap items-center gap-2">
@@ -335,7 +449,12 @@ export function MySwordModulesPanel({
                         <button
                           key={`${entry.word}-${idx}`}
                           type="button"
-                          onClick={() => setSelectedWord(entry)}
+                          onClick={() => {
+                            if (selectedWord && selectedWord.word !== entry.word) {
+                              setWordHistory((prev) => [...prev.slice(-19), selectedWord]);
+                            }
+                            setSelectedWord(entry);
+                          }}
                           className={`block w-full cursor-pointer px-3 py-2 text-left text-xs transition ${
                             active
                               ? 'bg-[var(--app-accent-soft)] font-semibold text-[var(--app-accent)]'
@@ -356,11 +475,28 @@ export function MySwordModulesPanel({
                 <article className="min-w-0 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-5">
                   {selectedWord ? (
                     <div className="space-y-3">
-                      <h4 className="border-b border-[var(--app-border)] pb-2 font-serif text-2xl font-semibold text-[var(--app-ink)]">
-                        {selectedWord.word}
-                      </h4>
+                      <div className="flex items-center justify-between gap-2 border-b border-[var(--app-border)] pb-2">
+                        <h4 className="min-w-0 truncate font-serif text-2xl font-semibold text-[var(--app-ink)]">
+                          {selectedWord.word}
+                        </h4>
+                        {wordHistory.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const prev = wordHistory[wordHistory.length - 1];
+                              setWordHistory((h) => h.slice(0, -1));
+                              setSelectedWord(prev);
+                            }}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-1 text-[11px] font-semibold text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                          >
+                            <ArrowLeft className="h-3.5 w-3.5" />
+                            <span>{wordHistory[wordHistory.length - 1].word}</span>
+                          </button>
+                        )}
+                      </div>
                       <div
-                        className="prose-sm max-w-none space-y-2 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h1]:font-serif [&_h1]:text-lg [&_h2]:font-serif [&_h2]:text-base [&_h3]:font-semibold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
+                        onClick={handleRichTextClick}
+                        className="prose-sm max-w-none space-y-2 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h1]:font-serif [&_h1]:text-lg [&_h2]:font-serif [&_h2]:text-base [&_h3]:font-semibold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
                         dangerouslySetInnerHTML={{
                           __html: sanitizeMySwordHtml(selectedWord.data),
                         }}
@@ -375,7 +511,8 @@ export function MySwordModulesPanel({
               </div>
             )}
           </div>
-        )
+          )}
+        </>
       ) : cmtModules.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--app-border)] bg-[var(--app-surface)] p-8 text-center text-xs text-[var(--app-ink-muted)]">
           <MessageSquareText className="mx-auto mb-2 h-7 w-7 opacity-45" />
@@ -457,7 +594,8 @@ export function MySwordModulesPanel({
                       {refLabel}
                     </p>
                     <div
-                      className="max-w-none space-y-1.5 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5"
+                      onClick={handleRichTextClick}
+                      className="max-w-none space-y-1.5 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
                       dangerouslySetInnerHTML={{
                         __html: sanitizeMySwordHtml(cmt.data),
                       }}
