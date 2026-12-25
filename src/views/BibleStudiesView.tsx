@@ -35,6 +35,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useBackOverlay } from '../lib/backNavigation';
 import { loadBibleData } from '../lib/bible';
+import { EXTRAS_UPDATED_EVENT } from '../lib/extrasEvents';
 import {
   createEmptyBibleStudy,
   exportBibleStudyMarkdown,
@@ -154,6 +155,12 @@ export function BibleStudiesView({
   const persistStudies = useCallback((next: BibleStudyNotebook[]) => {
     setStudies(next);
     saveBibleStudies(next);
+  }, []);
+
+  useEffect(() => {
+    const syncStudies = () => setStudies(loadBibleStudies());
+    window.addEventListener(EXTRAS_UPDATED_EVENT, syncStudies);
+    return () => window.removeEventListener(EXTRAS_UPDATED_EVENT, syncStudies);
   }, []);
 
   const updateSelected = useCallback(

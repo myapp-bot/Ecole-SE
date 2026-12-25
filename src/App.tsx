@@ -48,6 +48,7 @@ import {
   type HandoffTarget,
 } from './lib/handoff';
 import { parseBibleReferenceString } from './lib/bibleStudies';
+import { loadHabits } from './lib/goalExtras';
 import { getPresetReadingPlans, loadReadingPlanProgress } from './lib/readingPlans';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
@@ -138,8 +139,8 @@ const SECTION_TITLES: Record<AppSection, string> = {
   preaching: 'Atelier de prédication',
   sermonNotes: 'Notes de sermon & audio',
   journals: 'Journaux personnels',
-  goals: 'Objectifs & Plan d’action',
-  habits: 'Habitudes quotidiennes',
+  goals: 'Objectifs spirituels',
+  habits: 'Habitudes & Pomodoro',
   library: 'Bibliothèque numérique',
   articles: 'Articles chrétiens',
   mediaLibrary: 'Médiathèque locale',
@@ -149,7 +150,7 @@ const SECTION_TITLES: Record<AppSection, string> = {
 };
 
 function AppShell() {
-  const { loadingData, profile, theme, toggleTheme, syncMode, user, cfLicense, toast, showToast } =
+  const { loadingData, profile, goals, theme, toggleTheme, syncMode, user, cfLicense, toast, showToast } =
     useWorkspace();
   const { t, language } = useLanguage();
   const [section, setSection] = useState<AppSection>('dashboard');
@@ -163,8 +164,12 @@ function AppShell() {
   const [bibleReturnTarget, setBibleReturnTarget] = useState<BibleReturnTarget | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [readingReminderBanner, setReadingReminderBanner] = useState<{
-    planName: string;
+  const [activeReminderBanner, setActiveReminderBanner] = useState<{
+    id: string;
+    label: string;
+    message: string;
+    actionLabel: string;
+    targetSection: AppSection;
     time: string;
   } | null>(null);
   const lastReminderKeyRef = useRef<string>('');
@@ -351,15 +356,15 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Gentle local reminder notification & in-app reading reminder check
+  // Gentle local reminder notification & in-app reminder check (reading plan, prayer, gratitude, goals & habits)
   useEffect(() => {
-    if (!profile) return;
     const checkReminders = () => {
       const now = new Date();
       const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-      const dayKey = now.toISOString().slice(0, 10);
+      const dayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const canNotify =
         typeof Notification !== 'undefined' && Notification.permission === 'granted';
+      const mg = language === 'mg';
 
       const fireNative = (id: string, body: string) => {
         if (!canNotify) return;
@@ -369,41 +374,102 @@ function AppShell() {
         new Notification('École du Saint-Esprit', { body });
       };
 
-      if (profile.reminderPrayerEnabled && profile.reminderPrayerTime === hhmm) {
-        fireNative('prayer', 'C’est l’heure de votre temps de prière quotidien.');
+      const markShownToday = (storageKey: string): boolean => {
+        const seenKey = `${dayKey}-${hhmm}`;
+        try {
+          if (localStorage.getItem(storageKey) === seenKey) return false;
+          localStorage.setItem(storageKey, seenKey);
+          return true;
+        } catch {
+          return true;
+        }
+      };
+
+      if (profile?.reminderPrayerEnabled && profile.reminderPrayerTime === hhmm) {
+        fireNative(
+          'prayer',
+          mg ? 'Fotoana vavaka isan’andro izao.' : 'C’est l’heure de votre temps de prière quotidien.'
+        );
       }
-      if (profile.reminderReadingEnabled && profile.reminderReadingTime === hhmm) {
+
+      if (profile?.reminderReadingEnabled && profile.reminderReadingTime === hhmm) {
         const stored = loadReadingPlanProgress();
         const all = [...getPresetReadingPlans(), ...stored.customPlans];
         const active = all.find((p) => p.id === stored.activePlanId) || all[0];
-        const planName = active?.name || 'votre plan de lecture';
-        const seenKey = `${dayKey}-${hhmm}`;
-        let alreadyShown = false;
-        try {
-          alreadyShown = localStorage.getItem('ese_last_reading_reminder_v1') === seenKey;
-          if (!alreadyShown) {
-            localStorage.setItem('ese_last_reading_reminder_v1', seenKey);
-          }
-        } catch {
-          // ignore
-        }
-        if (!alreadyShown) {
-          setReadingReminderBanner({ planName, time: hhmm });
+        const planName = active?.name || (mg ? 'fandaharana famakiana' : 'votre plan de lecture');
+        if (markShownToday('ese_last_reading_reminder_v1')) {
+          setActiveReminderBanner({
+            id: `reading-${hhmm}`,
+            label: mg ? 'Fampahatsiahivana famakiana' : 'Rappel lecture',
+            message: mg
+              ? `fotoana famakiana anio : « ${planName} ».`
+              : `prenez un moment calme pour votre lecture « ${planName} ».`,
+            actionLabel: mg ? 'Hanokatra fandaharana' : 'Ouvrir mon plan',
+            targetSection: 'readingPlans',
+            time: hhmm,
+          });
           fireNative(
             'reading',
-            `C’est l’heure de votre lecture quotidienne : « ${planName} ».`
+            mg
+              ? `Fotoana famakiana Baiboly : « ${planName} ».`
+              : `C’est l’heure de votre lecture quotidienne : « ${planName} ».`
           );
         }
       }
-      if (profile.reminderGratitudeEnabled && profile.reminderGratitudeTime === hhmm) {
-        fireNative('gratitude', 'Notez une reconnaissance dans votre journal de gratitude.');
+
+      if (profile?.reminderGratitudeEnabled && profile.reminderGratitudeTime === hhmm) {
+        fireNative(
+          'gratitude',
+          mg
+            ? 'Soraty ao amin’ny diary ny fankasitrahanao anio.'
+            : 'Notez une reconnaissance dans votre journal de gratitude.'
+        );
+      }
+
+      // Habits reminders
+      const habits = loadHabits();
+      for (const h of habits) {
+        if (h.reminderTime === hhmm && !h.checkedDates.includes(dayKey)) {
+          if (markShownToday(`ese_last_habit_reminder_${h.id}_v1`)) {
+            setActiveReminderBanner({
+              id: `habit-${h.id}-${hhmm}`,
+              label: mg ? 'Fampahatsiahivana fahazarana' : 'Rappel habitude',
+              message: mg
+                ? `fotoana ho an’ny « ${h.title} ».`
+                : `c’est l’heure de votre habitude « ${h.title} ».`,
+              actionLabel: mg ? 'Hamarika vita' : 'Ouvrir Habitudes',
+              targetSection: 'habits',
+              time: hhmm,
+            });
+            fireNative('habit-' + h.id, `${mg ? 'Fahazarana' : 'Habitude'} : ${h.title}`);
+          }
+        }
+      }
+
+      // Active goal reminders
+      for (const g of goals) {
+        if (g.status === 'active' && g.reminderTime === hhmm) {
+          if (markShownToday(`ese_last_goal_reminder_${g.id}_v1`)) {
+            setActiveReminderBanner({
+              id: `goal-${g.id}-${hhmm}`,
+              label: mg ? 'Fampahatsiahivana tanjona' : 'Rappel objectif',
+              message: mg
+                ? `fotoana handrosoana amin’ny « ${g.title} ».`
+                : `prenez un instant pour avancer sur « ${g.title} ».`,
+              actionLabel: mg ? 'Hijery tanjona' : 'Voir mes objectifs',
+              targetSection: 'goals',
+              time: hhmm,
+            });
+            fireNative('goal-' + g.id, `${mg ? 'Tanjona' : 'Objectif'} : ${g.title}`);
+          }
+        }
       }
     };
 
     checkReminders();
     const timer = window.setInterval(checkReminders, 30000);
     return () => window.clearInterval(timer);
-  }, [profile]);
+  }, [profile, goals, language]);
 
   const syncLabel =
     syncMode === 'firebase' && user
@@ -634,29 +700,30 @@ function AppShell() {
 
         <OfflineIndicator />
 
-        {readingReminderBanner && (
+        {activeReminderBanner && (
           <div className="mx-auto mt-3 w-full max-w-[1240px] px-3.5 sm:px-8">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E5C9A2] bg-[#FCF7ED] px-4 py-2.5 text-xs text-[#2C2318] shadow-xs dark:border-[#5D4830] dark:bg-[#1E1913] dark:text-[#F0E6D8]">
               <p className="min-w-0 flex-1">
                 <strong className="font-semibold text-[#9A4D0D] dark:text-[#E5B076]">
-                  Rappel {readingReminderBanner.time} :
+                  {activeReminderBanner.label} ({activeReminderBanner.time}) :
                 </strong>{' '}
-                prenez un moment calme pour votre lecture « {readingReminderBanner.planName} ».
+                {activeReminderBanner.message}
               </p>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
-                    setReadingReminderBanner(null);
-                    handleNavigate('readingPlans');
+                    const target = activeReminderBanner.targetSection;
+                    setActiveReminderBanner(null);
+                    handleNavigate(target);
                   }}
                   className="cursor-pointer rounded-lg bg-[#9A4D0D] px-3 py-1 font-semibold text-white hover:bg-[#7F3F09]"
                 >
-                  Ouvrir mon plan
+                  {activeReminderBanner.actionLabel}
                 </button>
                 <button
                   type="button"
-                  onClick={() => setReadingReminderBanner(null)}
+                  onClick={() => setActiveReminderBanner(null)}
                   aria-label="Fermer le rappel"
                   className="cursor-pointer rounded-md p-1 text-[#7A6144] hover:bg-black/5 dark:text-[#C5B096]"
                 >

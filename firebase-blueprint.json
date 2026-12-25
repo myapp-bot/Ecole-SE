@@ -423,6 +423,98 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "planId", "day", "createdAt", "updatedAt"]
+    },
+    "HabitRecord": {
+      "title": "Habit Record",
+      "description": "Recurring spiritual or daily habit with check-in dates, optional linked goal, and reminder time.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "icon": { "type": "string", "maxLength": 40 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "frequency": { "type": "string", "enum": ["daily", "weekdays", "weekly"] },
+        "timeOfDay": { "type": "string", "enum": ["morning", "afternoon", "evening", "anytime"] },
+        "targetValue": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "linkedGoalId": { "type": "string", "maxLength": 128 },
+        "reminderTime": { "type": "string", "maxLength": 5 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "checkedDates": { "type": "array", "description": "ISO dates YYYY-MM-DD of completions (max 730)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "frequency", "timeOfDay", "checkedDates", "createdAt", "updatedAt"]
+    },
+    "ChristianArticleRecord": {
+      "title": "Christian Article",
+      "description": "Saved Christian article or social media teaching note with optional scripture reference and source link.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "sourceType": { "type": "string", "enum": ["social", "web", "newsletter", "whatsapp", "book", "other"] },
+        "platform": { "type": "string", "maxLength": 80 },
+        "author": { "type": "string", "maxLength": 120 },
+        "url": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "tags": { "type": "string", "maxLength": 240 },
+        "content": { "type": "string", "maxLength": 16000 },
+        "scriptureRef": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["to_read", "read", "archived"] },
+        "favorite": { "type": "boolean" },
+        "date": { "type": "string", "maxLength": 10 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "sourceType", "category", "content", "status", "date", "createdAt", "updatedAt"]
+    },
+    "BibleStudyRecord": {
+      "title": "Bible Study Notebook",
+      "description": "Structured inductive Bible study notebook with cross-references and collected app sources.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["draft", "in_progress", "completed", "ready"] },
+        "reference": { "type": "string", "maxLength": 200 },
+        "passageText": { "type": "string", "maxLength": 6000 },
+        "bookNumber": { "type": "number" },
+        "chapter": { "type": "number" },
+        "verseStart": { "type": "number" },
+        "verseEnd": { "type": "number" },
+        "theme": { "type": "string", "maxLength": 160 },
+        "tags": { "type": "array", "description": "Study keywords (max 20)." },
+        "observation": { "type": "string", "maxLength": 8000 },
+        "interpretation": { "type": "string", "maxLength": 8000 },
+        "application": { "type": "string", "maxLength": 8000 },
+        "prayer": { "type": "string", "maxLength": 4000 },
+        "freeNotes": { "type": "string", "maxLength": 8000 },
+        "collectedSources": { "type": "array", "description": "Collected excerpts from other sections (max 40)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "status", "tags", "collectedSources", "createdAt", "updatedAt"]
+    },
+    "WorkspacePrefBundle": {
+      "title": "Workspace Preferences & Extras Bundle",
+      "description": "Structured native map/list bundles for goal action plans, resource links, focus sessions, custom categories, units, playlists, banner verses, and hero preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "bundleType": { "type": "string", "enum": ["goalExtras", "userCustomization"] },
+        "goalActionPlans": { "type": "object", "description": "Map of goalId -> GoalActionPlan" },
+        "goalLinks": { "type": "object", "description": "Map of goalId -> GoalLinkedResource[]" },
+        "goalSessions": { "type": "array", "description": "Completed Pomodoro/focus sessions (max 200)." },
+        "customCategories": { "type": "object", "description": "Per-section category customizations." },
+        "customUnits": { "type": "object", "description": "Per-section unit customizations." },
+        "affirmationPlaylists": { "type": "array", "description": "Saved affirmation audio playlists (max 40)." },
+        "motivationBanner": { "type": "object", "description": "Motivation banner verses and display preferences." },
+        "heroPrefs": { "type": "object", "description": "Dashboard hero banner text preferences." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "bundleType", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -505,6 +597,22 @@
     "/users/{userId}/readingPlanNotes/{noteId}": {
       "schema": { "$ref": "#/entities/ReadingPlanNote" },
       "description": "Synced day notes, reflection answers, and AI feedback owned by userId."
+    },
+    "/users/{userId}/habits/{habitId}": {
+      "schema": { "$ref": "#/entities/HabitRecord" },
+      "description": "Recurring habits and completion history owned by userId."
+    },
+    "/users/{userId}/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/ChristianArticleRecord" },
+      "description": "Saved Christian articles and reading notes owned by userId."
+    },
+    "/users/{userId}/bibleStudies/{studyId}": {
+      "schema": { "$ref": "#/entities/BibleStudyRecord" },
+      "description": "Inductive Bible study notebooks owned by userId."
+    },
+    "/users/{userId}/workspacePrefs/{prefId}": {
+      "schema": { "$ref": "#/entities/WorkspacePrefBundle" },
+      "description": "Synced goal extras and user customization bundles owned by userId."
     }
   }
 }

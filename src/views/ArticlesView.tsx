@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
   Bookmark,
   BookOpen,
@@ -29,11 +29,14 @@ import { MarkdownText } from '../components/MarkdownText';
 import { useBackOverlay } from '../lib/backNavigation';
 import { formatFrenchDate, todayIso } from '../lib/constants';
 import { useSectionCategories } from '../lib/customCategories';
+import { EXTRAS_UPDATED_EVENT } from '../lib/extrasEvents';
 import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../lib/handoff';
+import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 
 export function ArticlesView() {
   const { showToast } = useWorkspace();
+  const { t } = useLanguage();
   const {
     categories,
     customCategories,
@@ -47,6 +50,12 @@ export function ArticlesView() {
   } = useSectionCategories('articles', DEFAULT_ARTICLE_CATEGORIES);
 
   const [articles, setArticles] = useState<ChristianArticle[]>(() => loadArticles());
+
+  useEffect(() => {
+    const sync = () => setArticles(loadArticles());
+    window.addEventListener(EXTRAS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(EXTRAS_UPDATED_EVENT, sync);
+  }, []);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'fav' | ArticleReadStatus>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | ArticleSourceType>('all');
@@ -214,13 +223,15 @@ export function ArticlesView() {
   return (
     <div className="space-y-5 pb-10">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <h1 className="font-serif text-3xl text-[var(--app-ink)] sm:text-4xl">
-            Articles chrétiens
+        <div className="min-w-0">
+          <p className="text-xs font-medium tracking-[0.14em] uppercase text-[var(--app-gold)]">
+            {t.articles.eyebrow}
+          </p>
+          <h1 className="mt-1 font-serif text-3xl text-[var(--app-ink)] sm:text-4xl">
+            {t.articles.title}
           </h1>
           <p className="mt-1 text-sm tabular-nums text-[var(--app-ink-muted)]">
-            Sauvegardez vos lectures, posts Facebook, blogs, newsletters et extraits édifiants ·{' '}
-            {toReadCount} à lire · {readCount} lu{readCount > 1 ? 's' : ''}
+            {t.articles.subtitle} · {toReadCount} / {readCount}
           </p>
         </div>
         <button
@@ -229,7 +240,7 @@ export function ArticlesView() {
           className="app-accent-btn inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-medium"
         >
           <Plus className="h-4 w-4" />
-          Ajouter un article
+          {t.articles.newArticle}
         </button>
       </div>
 
@@ -241,7 +252,7 @@ export function ArticlesView() {
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Rechercher un article, auteur, réseau ou mot-clé…"
+            placeholder={t.articles.searchPlaceholder}
             className="min-h-[40px] w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] pr-3 pl-9 text-sm text-[var(--app-ink)]"
           />
         </div>

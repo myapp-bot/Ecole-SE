@@ -1,10 +1,12 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  Award,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Clock,
   ExternalLink,
   Flame,
   Link2,
@@ -13,8 +15,7 @@ import {
   Pencil,
   Plus,
   Search,
-  Sparkles,
-  Timer,
+  Target,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,27 +23,23 @@ import {
   formatFrenchDate,
   GOAL_CATEGORIES,
   GOAL_STATUS_LABELS,
-  todayIso,
 } from '../lib/constants';
 import { CategorySelect } from '../components/CategorySelect';
-import {
-  computeFocusStreak,
-  GoalFocusTimer,
-  loadGoalSessions,
-  saveGoalSessions,
-  type GoalFocusSession,
-} from '../components/GoalFocusTimer';
+import { getGoalHabitIconComponent, IconPicker } from '../components/IconPicker';
 import { loadArticles } from '../lib/articles';
 import { useSectionCategories } from '../lib/customCategories';
 import { useBackOverlay } from '../lib/backNavigation';
 import { loadBibleStudies } from '../lib/bibleStudies';
+import { EXTRAS_UPDATED_EVENT } from '../lib/extrasEvents';
 import {
+  DEFAULT_GOAL_UNITS,
   GOAL_RESOURCE_TYPE_LABELS,
   loadGoalActionPlans,
   loadGoalLinks,
   loadHabits,
   saveGoalActionPlans,
   saveGoalLinks,
+  useSectionUnits,
   type GoalActionPlan,
   type GoalActionPlansMap,
   type GoalLinkedResource,
@@ -50,6 +47,7 @@ import {
   type GoalResourceType,
   type GoalTask,
   type GoalTaskPriority,
+  type HabitItem,
 } from '../lib/goalExtras';
 import { getPresetReadingPlans, loadReadingPlanProgress } from '../lib/readingPlans';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -103,15 +101,25 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     restoreDefaults: restoreGoalCategories,
   } = useSectionCategories('goals', DEFAULT_GOAL_CATEGORY_KEYS);
 
-  const [activeTab, setActiveTab] = useState<'goals' | 'pomodoro'>('goals');
+  const {
+    units: goalUnits,
+    customUnits: customGoalUnits,
+    hiddenDefaultUnits: hiddenDefaultGoalUnits,
+    unitOverrides: goalUnitOverrides,
+    getUnitLabel: getGoalUnitLabel,
+    addUnit: addGoalUnit,
+    renameUnit: renameGoalUnit,
+    removeUnit: removeGoalUnit,
+    restoreDefaultUnits: restoreDefaultGoalUnits,
+  } = useSectionUnits('goals', DEFAULT_GOAL_UNITS);
+
   const [statusFilter, setStatusFilter] = useState<'all' | GoalStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<SpiritualGoal | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<GoalFocusSession[]>(() => loadGoalSessions());
-  const [timerGoalId, setTimerGoalId] = useState<string>('');
+
   const [goalLinks, setGoalLinks] = useState<GoalLinksMap>(() => loadGoalLinks());
   const [actionPlans, setActionPlans] = useState<GoalActionPlansMap>(() => loadGoalActionPlans());
   const [expandedPlanIds, setExpandedPlanIds] = useState<Record<string, boolean>>({});
@@ -119,7 +127,17 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     Record<string, { title: string; priority: GoalTaskPriority; dueDate: string }>
   >({});
 
-  const habits = useMemo(() => loadHabits(), []);
+  const [habits, setHabits] = useState<HabitItem[]>(() => loadHabits());
+
+  useEffect(() => {
+    const syncExtras = () => {
+      setGoalLinks(loadGoalLinks());
+      setActionPlans(loadGoalActionPlans());
+      setHabits(loadHabits());
+    };
+    window.addEventListener(EXTRAS_UPDATED_EVENT, syncExtras);
+    return () => window.removeEventListener(EXTRAS_UPDATED_EVENT, syncExtras);
+  }, []);
 
   // Resource linker modal
   const [linkingGoal, setLinkingGoal] = useState<SpiritualGoal | null>(null);
@@ -129,17 +147,24 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
   useBackOverlay('goals-form', showForm, 55, () => setShowForm(false));
   useBackOverlay('goals-linker', linkingGoal !== null, 60, () => setLinkingGoal(null));
 
+  // Form states
   const [title, setTitle] = useState('');
+  const [icon, setIcon] = useState('Target');
   const [category, setCategory] = useState<string>('bible');
   const [description, setDescription] = useState('');
   const [targetValue, setTargetValue] = useState(30);
   const [currentValue, setCurrentValue] = useState(0);
-  const [unit, setUnit] = useState('étapes');
+  const [unit, setUnit] = useState(DEFAULT_GOAL_UNITS[0]);
   const [deadline, setDeadline] = useState('');
   const [reminderTime, setReminderTime] = useState('');
   const [status, setStatus] = useState<GoalStatus>('active');
 
-  const today = todayIso();
+  // Plan details directly inside form
+  const [draftWhy, setDraftWhy] = useState('');
+  const [draftHow, setDraftHow] = useState('');
+  const [draftObstacles, setDraftObstacles] = useState('');
+  const [draftAccountability, setDraftAccountability] = useState('');
+  const [draftReward, setDraftReward] = useState('');
 
   const updatePlan = (goalId: string, updater: (curr: GoalActionPlan) => GoalActionPlan) => {
     setActionPlans((prev) => {
@@ -178,6 +203,18 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     }));
   };
 
+  const handleMoveTask = (goalId: string, taskId: string, dir: -1 | 1) => {
+    updatePlan(goalId, (curr) => {
+      const idx = curr.tasks.findIndex((t) => t.id === taskId);
+      const nextIdx = idx + dir;
+      if (idx === -1 || nextIdx < 0 || nextIdx >= curr.tasks.length) return curr;
+      const copy = [...curr.tasks];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      return { ...curr, tasks: copy };
+    });
+  };
+
   const handleDeleteTask = (goalId: string, taskId: string) => {
     updatePlan(goalId, (curr) => ({
       ...curr,
@@ -185,36 +222,80 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     }));
   };
 
+  const getAllLinkedForGoal = (goalId: string): GoalLinkedResource[] => {
+    const manualLinks = goalLinks[goalId] || [];
+    const reverseLinks: GoalLinkedResource[] = [
+      ...prayers
+        .filter((p) => p.linkedGoalId === goalId)
+        .map((p) => ({
+          key: `prayer:${p.id}`,
+          type: 'prayer' as const,
+          id: p.id,
+          title: p.title,
+          section: 'prayers' as const,
+        })),
+      ...affirmations
+        .filter((a) => a.linkedGoalId === goalId)
+        .map((a) => ({
+          key: `affirmation:${a.id}`,
+          type: 'affirmation' as const,
+          id: a.id,
+          title: a.title,
+          section: 'affirmations' as const,
+        })),
+    ];
+    const seenKeys = new Set<string>();
+    const all: GoalLinkedResource[] = [];
+    for (const item of [...manualLinks, ...reverseLinks]) {
+      if (!seenKeys.has(item.key)) {
+        seenKeys.add(item.key);
+        all.push(item);
+      }
+    }
+    return all;
+  };
+
   const openNew = () => {
     setEditing(null);
     setTitle('');
+    setIcon('Target');
     setCategory(goalCategories[0] || 'bible');
     setDescription('');
     setTargetValue(30);
     setCurrentValue(0);
-    setUnit('étapes');
+    setUnit(goalUnits[0] || 'étapes');
     setDeadline('');
     setReminderTime('');
     setStatus('active');
+    setDraftWhy('');
+    setDraftHow('');
+    setDraftObstacles('');
+    setDraftAccountability('');
+    setDraftReward('');
     setFormError(null);
     setShowForm(true);
-    setActiveTab('goals');
   };
 
   const openEdit = (g: SpiritualGoal) => {
+    const existingPlan = actionPlans[g.id] || { tasks: [] };
     setEditing(g);
     setTitle(g.title);
+    setIcon(existingPlan.icon || 'Target');
     setCategory(g.category);
     setDescription(g.description || '');
     setTargetValue(g.targetValue);
     setCurrentValue(g.currentValue);
-    setUnit(g.unit || '');
+    setUnit(g.unit || goalUnits[0] || 'étapes');
     setDeadline(g.deadline || '');
     setReminderTime(g.reminderTime || '');
     setStatus(g.status);
+    setDraftWhy(existingPlan.why || '');
+    setDraftHow(existingPlan.how || '');
+    setDraftObstacles(existingPlan.obstacles || '');
+    setDraftAccountability(existingPlan.accountability || '');
+    setDraftReward(existingPlan.reward || '');
     setFormError(null);
     setShowForm(true);
-    setActiveTab('goals');
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -231,20 +312,31 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     setFormError(null);
     try {
       const nextStatus: GoalStatus = currentValue >= targetValue ? 'completed' : status;
-      await saveGoal(
+      const savedId = await saveGoal(
         {
           title: title.trim(),
           category,
           description: description.trim(),
           targetValue: Number(targetValue),
           currentValue: Number(currentValue),
-          unit: unit.trim(),
+          unit: getGoalUnitLabel(unit.trim()) || unit.trim(),
           deadline,
           reminderTime,
           status: nextStatus,
         },
         editing?.id
       );
+      if (savedId) {
+        updatePlan(savedId, (curr) => ({
+          ...curr,
+          icon,
+          why: draftWhy.trim(),
+          how: draftHow.trim(),
+          obstacles: draftObstacles.trim(),
+          accountability: draftAccountability.trim(),
+          reward: draftReward.trim(),
+        }));
+      }
       setShowForm(false);
       showToast(editing ? 'Objectif mis à jour.' : 'Nouvel objectif créé.');
     } catch {
@@ -427,15 +519,10 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
   const activeGoals = goals.filter((g) => g.status === 'active');
   const completedCount = goals.filter((g) => g.status === 'completed').length;
 
-  const todaySessions = useMemo(
-    () => sessions.filter((s) => s.date === today),
-    [sessions, today]
+  const totalTasks = useMemo(
+    () => Object.values(actionPlans).reduce((acc, p) => acc + p.tasks.length, 0),
+    [actionPlans]
   );
-  const todayFocusMinutes = useMemo(
-    () => todaySessions.reduce((acc, s) => acc + s.durationMinutes, 0),
-    [todaySessions]
-  );
-  const focusStreak = useMemo(() => computeFocusStreak(sessions), [sessions]);
   const totalTasksDone = useMemo(
     () =>
       Object.values(actionPlans).reduce(
@@ -445,30 +532,14 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     [actionPlans]
   );
 
-  const handleSessionCompleted = async (session: GoalFocusSession, incrementGoal: boolean) => {
-    setSessions((prev) => {
-      const next = [session, ...prev];
-      saveGoalSessions(next);
-      return next;
-    });
-    if (incrementGoal && session.goalId) {
-      const target = goals.find((g) => g.id === session.goalId);
-      if (target) {
-        await updateGoalProgress(target, target.currentValue + 1);
-      }
-    }
-    showToast(
-      `Session enregistrée (${session.durationMinutes} min)${incrementGoal && session.goalId ? ' · objectif +1 !' : '.'}`
+  const avgProgress = useMemo(() => {
+    if (goals.length === 0) return 0;
+    const sum = goals.reduce(
+      (acc, g) => acc + Math.min(100, Math.round((g.currentValue / Math.max(1, g.targetValue)) * 100)),
+      0
     );
-  };
-
-  const handleDeleteSession = (id: string) => {
-    setSessions((prev) => {
-      const next = prev.filter((s) => s.id !== id);
-      saveGoalSessions(next);
-      return next;
-    });
-  };
+    return Math.round(sum / goals.length);
+  }, [goals]);
 
   const handleJumpResource = (res: GoalLinkedResource) => {
     if (!onNavigate) return;
@@ -476,15 +547,16 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
   };
 
   return (
-    <div className="space-y-5 pb-10">
+    <div className="min-w-0 max-w-full space-y-5 overflow-x-hidden pb-10">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
+        <div className="min-w-0">
           <h1 className="font-serif text-3xl text-[#1C1917] dark:text-[#F2EFEA] sm:text-4xl">
-            Objectifs & Plan d’action
+            Objectifs
           </h1>
           <p className="mt-1 text-sm tabular-nums text-[#57534E] dark:text-[#A6A29A]">
             {activeGoals.length} en cours · {completedCount} atteint{completedCount > 1 ? 's' : ''} ·{' '}
-            {totalTasksDone} étape{totalTasksDone > 1 ? 's' : ''} accomplie{totalTasksDone > 1 ? 's' : ''}
+            {totalTasksDone}/{totalTasks} étape{totalTasks > 1 ? 's' : ''} accomplie
+            {totalTasksDone > 1 ? 's' : ''}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -495,7 +567,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2.5 text-xs font-semibold text-[var(--app-ink)] hover:border-[var(--app-accent)]"
             >
               <Flame className="h-3.5 w-3.5 text-[var(--app-gold)]" />
-              Mes Habitudes
+              Habitudes & Pomodoro
             </button>
           )}
           <button
@@ -513,8 +585,17 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
+            <Target className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            En cours
+          </p>
+          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
+            {activeGoals.length}
+          </p>
+        </div>
+        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-            Objectifs atteints
+            Atteints
           </p>
           <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
             {completedCount} / {goals.length}
@@ -523,744 +604,792 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
             <ListChecks className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-            Tâches cochées
+            Étapes cochées
           </p>
           <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
-            {totalTasksDone}
+            {totalTasksDone} / {totalTasks}
           </p>
         </div>
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
-            <Clock className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-            Focus aujourd’hui
+            <Award className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+            Progression moyenne
           </p>
           <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
-            {todayFocusMinutes} min
-          </p>
-        </div>
-        <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3.5">
-          <p className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--app-ink-muted)]">
-            <Flame className="h-3.5 w-3.5 text-[var(--app-gold)]" />
-            Série de sessions
-          </p>
-          <p className="mt-1 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
-            {focusStreak} j
+            {avgProgress}%
           </p>
         </div>
       </div>
 
-      {/* Main Tabs: Objectifs & Plans / Pomodoro & Ambiance */}
-      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-1.5">
-        <button
-          type="button"
-          onClick={() => setActiveTab('goals')}
-          className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-none sm:px-4 ${
-            activeTab === 'goals'
-              ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
-              : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
-          }`}
-        >
-          <ListChecks className="h-3.5 w-3.5" />
-          Objectifs & Plans ({goals.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('pomodoro')}
-          className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:flex-none sm:px-4 ${
-            activeTab === 'pomodoro'
-              ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-xs'
-              : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
-          }`}
-        >
-          <Timer className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-          Pomodoro & Ambiance
-        </button>
-      </div>
-
-      {activeTab === 'pomodoro' && (
-        <GoalFocusTimer
-          goals={goals}
-          sessions={sessions}
-          initialGoalId={timerGoalId}
-          onSessionCompleted={(s, inc) => {
-            void handleSessionCompleted(s, inc);
-          }}
-          onDeleteSession={handleDeleteSession}
-        />
-      )}
-
-      {activeTab === 'goals' && (
-        <>
-          <div className="flex flex-wrap items-center gap-3 border-b border-[#E4DFD6] pb-4 dark:border-[#2A2F38]">
-            <div className="inline-flex items-center gap-1 rounded-lg border border-[#E4DFD6] bg-[#F0ECE4] p-1 dark:border-[#2A2F38] dark:bg-[#191C21]">
-              {(['all', 'active', 'completed', 'paused'] as const).map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setStatusFilter(s)}
-                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                    statusFilter === s
-                      ? 'bg-white text-[#1C1917] dark:bg-[#252A33] dark:text-[#F2EFEA]'
-                      : 'text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]'
-                  }`}
-                >
-                  {s === 'all' ? 'Tous' : GOAL_STATUS_LABELS[s]}
-                </button>
-              ))}
-            </div>
-
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              aria-label="Filtrer par catégorie"
-              className="rounded-lg border border-[#E4DFD6] bg-white px-3 py-2 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-3 border-b border-[#E4DFD6] pb-4 dark:border-[#2A2F38]">
+        <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-[#E4DFD6] bg-[#F0ECE4] p-1 dark:border-[#2A2F38] dark:bg-[#191C21]">
+          {(['all', 'active', 'completed', 'paused'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setStatusFilter(s)}
+              className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                statusFilter === s
+                  ? 'bg-white text-[#1C1917] dark:bg-[#252A33] dark:text-[#F2EFEA]'
+                  : 'text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]'
+              }`}
             >
-              <option value="all">Toutes les catégories</option>
-              {goalCategories.map((k) => (
-                <option key={k} value={k}>
-                  {getGoalCategoryLabel(k, GOAL_CATEGORIES)}
-                </option>
-              ))}
-            </select>
+              {s === 'all' ? 'Tous' : GOAL_STATUS_LABELS[s]}
+            </button>
+          ))}
+        </div>
+
+        <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="Filtrer par catégorie"
+          className="max-w-full rounded-lg border border-[#E4DFD6] bg-white px-3 py-2 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+        >
+          <option value="all">Toutes les catégories</option>
+          {goalCategories.map((k) => (
+            <option key={k} value={k}>
+              {getGoalCategoryLabel(k, GOAL_CATEGORIES)}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Add / Edit Goal Form — strictly overflow-safe on small screens */}
+      {showForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="w-full max-w-full min-w-0 space-y-4 overflow-hidden rounded-xl border border-[#E4DFD6] bg-white p-4 dark:border-[#2A2F38] dark:bg-[#191C21] sm:p-6"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="min-w-0 truncate font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
+              {editing ? 'Modifier l’objectif' : 'Nouvel objectif'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              aria-label="Fermer"
+              className="shrink-0 cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
-          {showForm && (
-            <form
-              onSubmit={handleSubmit}
-              className="space-y-4 rounded-xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]"
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-                  {editing ? 'Modifier l’objectif' : 'Définir un objectif'}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  aria-label="Fermer"
-                  className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+            <div className="min-w-0 sm:col-span-2">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Titre de l’objectif *
+              </label>
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                maxLength={160}
+                placeholder="Ex. Lire les Évangiles en 90 jours"
+                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
+
+            <div className="min-w-0 sm:col-span-2">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Icône de l’objectif
+              </label>
+              <IconPicker value={icon} defaultIcon="Target" onChange={setIcon} />
+            </div>
+
+            <div className="min-w-0">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Catégorie
+              </label>
+              <CategorySelect
+                value={category}
+                onChange={setCategory}
+                categories={goalCategories}
+                customCategories={customGoalCategories}
+                onAddCategory={addGoalCategory}
+                onRenameCategory={renameGoalCategory}
+                onRemoveCustomCategory={removeGoalCategory}
+                onRestoreDefaults={restoreGoalCategories}
+                hasHiddenDefaults={hiddenGoalCategories.length > 0}
+                labelMap={GOAL_CATEGORIES}
+                labelOverrides={goalCategoryOverrides}
+                selectClassName="min-h-[42px] rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Statut
+              </label>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as GoalStatus)}
+                className="min-h-[42px] w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              >
+                {(Object.entries(GOAL_STATUS_LABELS) as [GoalStatus, string][]).map(
+                  ([k, label]) => (
+                    <option key={k} value={k}>
+                      {label}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
+
+            <div className="min-w-0 sm:col-span-2">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Résultat attendu
+              </label>
+              <textarea
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                maxLength={1000}
+                placeholder="Quel résultat clair voulez-vous constater à l’échéance ?"
+                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
+
+            <div className="grid min-w-0 grid-cols-2 gap-3">
+              <div className="min-w-0">
+                <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Progression
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  value={currentValue}
+                  onChange={(e) => setCurrentValue(Number(e.target.value))}
+                  className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm tabular-nums text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                />
               </div>
+              <div className="min-w-0">
+                <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Cible *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={targetValue}
+                  onChange={(e) => setTargetValue(Number(e.target.value))}
+                  className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm tabular-nums text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                />
+              </div>
+            </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Titre de l’objectif *
-                  </label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    maxLength={160}
-                    placeholder="Ex. Lire les Évangiles en 90 jours"
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-                  />
-                </div>
+            <div className="min-w-0">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Unité (sélectionnable et modifiable)
+              </label>
+              <CategorySelect
+                value={unit}
+                onChange={setUnit}
+                categories={goalUnits}
+                customCategories={customGoalUnits}
+                onAddCategory={addGoalUnit}
+                onRenameCategory={renameGoalUnit}
+                onRemoveCustomCategory={removeGoalUnit}
+                onRestoreDefaults={restoreDefaultGoalUnits}
+                hasHiddenDefaults={hiddenDefaultGoalUnits.length > 0}
+                labelOverrides={goalUnitOverrides}
+                placeholder="Nouvelle unité…"
+                ariaLabel="Unité de mesure"
+                selectClassName="min-h-[42px] rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Catégorie
-                  </label>
-                  <CategorySelect
-                    value={category}
-                    onChange={setCategory}
-                    categories={goalCategories}
-                    customCategories={customGoalCategories}
-                    onAddCategory={addGoalCategory}
-                    onRenameCategory={renameGoalCategory}
-                    onRemoveCustomCategory={removeGoalCategory}
-                    onRestoreDefaults={restoreGoalCategories}
-                    hasHiddenDefaults={hiddenGoalCategories.length > 0}
-                    labelMap={GOAL_CATEGORIES}
-                    labelOverrides={goalCategoryOverrides}
-                    selectClassName="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-                  />
-                </div>
+            <div className="min-w-0">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Échéance
+              </label>
+              <input
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Statut
-                  </label>
-                  <select
-                    value={status}
-                    onChange={(e) => setStatus(e.target.value as GoalStatus)}
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-                  >
-                    {(Object.entries(GOAL_STATUS_LABELS) as [GoalStatus, string][]).map(
-                      ([k, label]) => (
-                        <option key={k} value={k}>
-                          {label}
-                        </option>
-                      )
-                    )}
-                  </select>
-                </div>
+            <div className="min-w-0">
+              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                Heure de rappel
+              </label>
+              <input
+                type="time"
+                value={reminderTime}
+                onChange={(e) => setReminderTime(e.target.value)}
+                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+              />
+            </div>
 
-                <div className="sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Résumé ou résultat attendu
-                  </label>
+            {/* Key details to achieve the goal */}
+            <div className="min-w-0 space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5 sm:col-span-2">
+              <p className="text-xs font-semibold text-[var(--app-gold)]">
+                Pour réussir cet objectif
+              </p>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+                <label className="min-w-0 space-y-1 text-xs">
+                  <span className="font-medium text-[var(--app-ink-muted)]">
+                    Pourquoi ? (motivation & bénéfices)
+                  </span>
                   <textarea
                     rows={2}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    maxLength={1000}
-                    placeholder="Quel résultat clair voulez-vous constater à l’échéance ?"
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                    value={draftWhy}
+                    onChange={(e) => setDraftWhy(e.target.value)}
+                    placeholder="Pourquoi cet objectif est important pour vous et votre foi…"
+                    className="w-full min-w-0 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-ink)]"
                   />
-                </div>
+                </label>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Progression actuelle
-                  </label>
+                <label className="min-w-0 space-y-1 text-xs">
+                  <span className="font-medium text-[var(--app-ink-muted)]">
+                    Comment ? (stratégie, moyens, rythme)
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={draftHow}
+                    onChange={(e) => setDraftHow(e.target.value)}
+                    placeholder="Comment allez-vous vous organiser concrètement chaque jour/semaine ?"
+                    className="w-full min-w-0 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-ink)]"
+                  />
+                </label>
+
+                <label className="min-w-0 space-y-1 text-xs">
+                  <span className="font-medium text-[var(--app-ink-muted)]">
+                    Obstacles prévus & solutions
+                  </span>
                   <input
-                    type="number"
-                    min={0}
-                    max={10000}
-                    value={currentValue}
-                    onChange={(e) => setCurrentValue(Number(e.target.value))}
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm tabular-nums text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                    type="text"
+                    value={draftObstacles}
+                    onChange={(e) => setDraftObstacles(e.target.value)}
+                    placeholder="Ce qui pourrait freiner + comment y faire face"
+                    className="w-full min-w-0 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-ink)]"
                   />
-                </div>
+                </label>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                      Cible *
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={10000}
-                      value={targetValue}
-                      onChange={(e) => setTargetValue(Number(e.target.value))}
-                      className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm tabular-nums text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                      Unité
-                    </label>
-                    <input
-                      type="text"
-                      value={unit}
-                      onChange={(e) => setUnit(e.target.value)}
-                      maxLength={40}
-                      placeholder="étapes, chapitres…"
-                      className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Échéance
-                  </label>
+                <label className="min-w-0 space-y-1 text-xs">
+                  <span className="font-medium text-[var(--app-ink-muted)]">
+                    Soutien & redevabilité
+                  </span>
                   <input
-                    type="date"
-                    value={deadline}
-                    onChange={(e) => setDeadline(e.target.value)}
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                    type="text"
+                    value={draftAccountability}
+                    onChange={(e) => setDraftAccountability(e.target.value)}
+                    placeholder="Qui vous encourage, conseille ou prie avec vous ?"
+                    className="w-full min-w-0 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-ink)]"
                   />
-                </div>
+                </label>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                    Heure de rappel
-                  </label>
+                <label className="min-w-0 space-y-1 text-xs sm:col-span-2">
+                  <span className="font-medium text-[var(--app-ink-muted)]">
+                    Récompense (une fois l’objectif atteint)
+                  </span>
                   <input
-                    type="time"
-                    value={reminderTime}
-                    onChange={(e) => setReminderTime(e.target.value)}
-                    className="w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                    type="text"
+                    value={draftReward}
+                    onChange={(e) => setDraftReward(e.target.value)}
+                    placeholder="Comment célébrer votre victoire ? (sortie, temps de repos, cadeau…)"
+                    className="w-full min-w-0 max-w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-xs text-[var(--app-ink)]"
                   />
-                </div>
+                </label>
               </div>
+            </div>
+          </div>
 
-              {formError && <p className="text-xs text-[#B91C1C] dark:text-[#F87171]">{formError}</p>}
+          {formError && <p className="text-xs text-[#B91C1C] dark:text-[#F87171]">{formError}</p>}
 
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="cursor-pointer rounded-lg border border-[#E4DFD6] px-4 py-2 text-xs font-medium text-[#57534E] dark:border-[#2A2F38] dark:text-[#A6A29A]"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="app-accent-btn cursor-pointer rounded-lg px-5 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-60"
-                >
-                  {saving ? 'Enregistrement…' : editing ? 'Mettre à jour' : 'Enregistrer'}
-                </button>
-              </div>
-            </form>
-          )}
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowForm(false)}
+              className="cursor-pointer rounded-lg border border-[#E4DFD6] px-4 py-2 text-xs font-medium text-[#57534E] dark:border-[#2A2F38] dark:text-[#A6A29A]"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="app-accent-btn cursor-pointer rounded-lg px-5 py-2 text-xs font-medium hover:opacity-90 disabled:opacity-60"
+            >
+              {saving ? 'Enregistrement…' : editing ? 'Mettre à jour' : 'Enregistrer'}
+            </button>
+          </div>
+        </form>
+      )}
 
-          {filtered.length === 0 ? (
-            <div className="rounded-xl border border-[#E4DFD6] bg-white p-12 text-center dark:border-[#2A2F38] dark:bg-[#191C21]">
-              <h3 className="mb-2 font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
-                Commencez votre plan de réussite
-              </h3>
-              <p className="mx-auto mb-6 max-w-md text-sm text-[#57534E] dark:text-[#A6A29A]">
-                Définissez un objectif clair avec son « Pourquoi », ses tâches prioritaires, ses obstacles et ses ressources liées.
-              </p>
-              <button
-                type="button"
-                onClick={openNew}
-                className="app-accent-btn cursor-pointer rounded-lg px-5 py-2.5 text-sm font-medium"
+      {filtered.length === 0 ? (
+        <div className="rounded-xl border border-[#E4DFD6] bg-white p-12 text-center dark:border-[#2A2F38] dark:bg-[#191C21]">
+          <h3 className="mb-2 font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
+            Définissez vos objectifs
+          </h3>
+          <p className="mx-auto mb-6 max-w-md text-sm text-[#57534E] dark:text-[#A6A29A]">
+            Précisez le pourquoi, le comment, les étapes, le soutien et votre récompense, puis reliez vos ressources de l’application.
+          </p>
+          <button
+            type="button"
+            onClick={openNew}
+            className="app-accent-btn cursor-pointer rounded-lg px-5 py-2.5 text-sm font-medium"
+          >
+            Créer mon premier objectif
+          </button>
+        </div>
+      ) : (
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
+          {filtered.map((goal) => {
+            const pct = Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100));
+            const plan: GoalActionPlan = actionPlans[goal.id] || { tasks: [] };
+            const GoalIcon = getGoalHabitIconComponent(plan.icon, 'Target');
+            const planExpanded = Boolean(expandedPlanIds[goal.id]);
+            const tasksDone = plan.tasks.filter((t) => t.done).length;
+            const nextPriorityTask =
+              plan.tasks.find((t) => !t.done && t.priority === 'high') ||
+              plan.tasks.find((t) => !t.done);
+            const linkedHabits = habits.filter((h) => h.linkedGoalId === goal.id);
+            const allLinked = getAllLinkedForGoal(goal.id);
+            const taskDraft = taskDrafts[goal.id] || {
+              title: '',
+              priority: 'high' as const,
+              dueDate: '',
+            };
+
+            return (
+              <article
+                key={goal.id}
+                className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-5"
               >
-                Créer mon premier objectif
-              </button>
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {filtered.map((goal) => {
-                const pct = Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100));
-                const plan: GoalActionPlan = actionPlans[goal.id] || { tasks: [] };
-                const planExpanded = Boolean(expandedPlanIds[goal.id]);
-                const tasksDone = plan.tasks.filter((t) => t.done).length;
-                const nextPriorityTask =
-                  plan.tasks.find((t) => !t.done && t.priority === 'high') ||
-                  plan.tasks.find((t) => !t.done);
-                const linkedHabits = habits.filter((h) => h.linkedGoalId === goal.id);
-                const taskDraft = taskDrafts[goal.id] || {
-                  title: '',
-                  priority: 'high' as const,
-                  dueDate: '',
-                };
-
-                const manualLinks = goalLinks[goal.id] || [];
-                const reverseLinks: GoalLinkedResource[] = [
-                  ...prayers
-                    .filter((p) => p.linkedGoalId === goal.id)
-                    .map((p) => ({
-                      key: `prayer:${p.id}`,
-                      type: 'prayer' as const,
-                      id: p.id,
-                      title: p.title,
-                      section: 'prayers' as const,
-                    })),
-                  ...affirmations
-                    .filter((a) => a.linkedGoalId === goal.id)
-                    .map((a) => ({
-                      key: `affirmation:${a.id}`,
-                      type: 'affirmation' as const,
-                      id: a.id,
-                      title: a.title,
-                      section: 'affirmations' as const,
-                    })),
-                ];
-                const seenKeys = new Set<string>();
-                const allLinked: GoalLinkedResource[] = [];
-                for (const item of [...manualLinks, ...reverseLinks]) {
-                  if (!seenKeys.has(item.key)) {
-                    seenKeys.add(item.key);
-                    allLinked.push(item);
-                  }
-                }
-
-                const goalSessionMins = sessions
-                  .filter((s) => s.goalId === goal.id)
-                  .reduce((acc, s) => acc + s.durationMinutes, 0);
-
-                return (
-                  <article
-                    key={goal.id}
-                    className="flex min-w-0 flex-col justify-between gap-4 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4 sm:p-5"
-                  >
-                    <div className="min-w-0 space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-xs text-[var(--app-ink-muted)]">
-                            {getGoalCategoryLabel(goal.category, GOAL_CATEGORIES)} ·{' '}
-                            {GOAL_STATUS_LABELS[goal.status]}
-                          </p>
-                          <h3 className="mt-0.5 font-serif text-2xl leading-snug text-[#1C1917] dark:text-[#F2EFEA]">
-                            {goal.title}
-                          </h3>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => openEdit(goal)}
-                            aria-label="Modifier"
-                            className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await removeGoal(goal.id);
-                              showToast('Objectif supprimé.');
-                            }}
-                            aria-label="Supprimer"
-                            className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#B91C1C] dark:text-[#A6A29A] dark:hover:text-[#F87171]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                <div className="min-w-0 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--app-accent-soft)] text-[var(--app-accent)]">
+                        <GoalIcon className="h-4.5 w-4.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs text-[var(--app-ink-muted)]">
+                          {getGoalCategoryLabel(goal.category, GOAL_CATEGORIES)} ·{' '}
+                          {GOAL_STATUS_LABELS[goal.status]}
+                        </p>
+                        <h3 className="mt-0.5 font-serif text-2xl leading-snug text-[#1C1917] dark:text-[#F2EFEA]">
+                          {goal.title}
+                        </h3>
                       </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEdit(goal)}
+                        aria-label="Modifier"
+                        className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await removeGoal(goal.id);
+                          showToast('Objectif supprimé.');
+                        }}
+                        aria-label="Supprimer"
+                        className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#B91C1C] dark:text-[#A6A29A] dark:hover:text-[#F87171]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-                      {goal.description && (
-                        <p className="text-sm leading-relaxed text-[#57534E] dark:text-[#A6A29A]">
-                          {goal.description}
+                  {goal.description && (
+                    <p className="text-sm leading-relaxed text-[#57534E] dark:text-[#A6A29A]">
+                      {goal.description}
+                    </p>
+                  )}
+
+                  {(plan.why || plan.how || plan.reward) && (
+                    <div className="space-y-1.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs">
+                      {plan.why && (
+                        <p className="text-[var(--app-ink)]">
+                          <span className="font-semibold text-[var(--app-gold)]">Pourquoi : </span>
+                          {plan.why}
                         </p>
                       )}
-
-                      {(goal.deadline || goal.reminderTime) && (
-                        <p className="text-xs tabular-nums text-[var(--app-ink-muted)]">
-                          {goal.deadline ? `Échéance : ${formatFrenchDate(goal.deadline)}` : ''}
-                          {goal.deadline && goal.reminderTime ? ' · ' : ''}
-                          {goal.reminderTime ? `Rappel à ${goal.reminderTime}` : ''}
+                      {plan.how && (
+                        <p className="text-[var(--app-ink)]">
+                          <span className="font-semibold text-[var(--app-accent)]">Comment : </span>
+                          {plan.how}
                         </p>
                       )}
-
-                      {/* Highlighted Next Priority Action ("Grenouille du jour") */}
-                      {nextPriorityTask && (
-                        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--app-gold)]/35 bg-[var(--app-gold)]/10 px-3 py-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTask(goal.id, nextPriorityTask.id)}
-                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left"
-                          >
-                            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--app-gold)]" />
-                            <span className="truncate font-medium text-[var(--app-ink)]">
-                              Prochaine action : {nextPriorityTask.title}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTimerGoalId(goal.id);
-                              setActiveTab('pomodoro');
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            className="shrink-0 cursor-pointer rounded-md bg-[var(--app-surface)] px-2 py-1 text-[10px] font-semibold text-[var(--app-accent)]"
-                          >
-                            Focus
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Brian Tracy 7-Step Action Plan (Collapsible) */}
-                      <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)]">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedPlanIds((prev) => ({
-                              ...prev,
-                              [goal.id]: !prev[goal.id],
-                            }))
-                          }
-                          className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold text-[var(--app-ink)]"
-                        >
-                          <span className="inline-flex items-center gap-1.5">
-                            <ListChecks className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-                            Plan d’action détaillé
-                            {plan.tasks.length > 0 && (
-                              <span className="rounded-md bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--app-accent)]">
-                                {tasksDone}/{plan.tasks.length} tâches
-                              </span>
-                            )}
+                      {plan.reward && (
+                        <p className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                          <Award className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            <strong>Récompense :</strong> {plan.reward}
                           </span>
-                          {planExpanded ? (
-                            <ChevronUp className="h-4 w-4 text-[var(--app-ink-muted)]" />
-                          ) : (
-                            <ChevronDown className="h-4 w-4 text-[var(--app-ink-muted)]" />
-                          )}
-                        </button>
+                        </p>
+                      )}
+                    </div>
+                  )}
 
-                        {planExpanded && (
-                          <div className="space-y-3 border-t border-[var(--app-border)] p-3 text-xs">
-                            <label className="block space-y-1">
-                              <span className="font-semibold text-[var(--app-gold)]">
-                                1. Le « Pourquoi » profond
-                              </span>
-                              <textarea
-                                rows={2}
-                                value={plan.why || ''}
-                                onChange={(e) =>
-                                  updatePlan(goal.id, (c) => ({ ...c, why: e.target.value }))
-                                }
-                                placeholder="Pourquoi cet objectif compte vraiment pour votre vie et votre foi…"
-                                className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
-                              />
-                            </label>
+                  {(goal.deadline || goal.reminderTime) && (
+                    <p className="text-xs tabular-nums text-[var(--app-ink-muted)]">
+                      {goal.deadline ? `Échéance : ${formatFrenchDate(goal.deadline)}` : ''}
+                      {goal.deadline && goal.reminderTime ? ' · ' : ''}
+                      {goal.reminderTime ? `Rappel à ${goal.reminderTime}` : ''}
+                    </p>
+                  )}
 
-                            <div className="space-y-1.5">
-                              <span className="font-semibold text-[var(--app-gold)]">
-                                2. Étapes & tâches ordonnées
-                              </span>
-                              {plan.tasks.length > 0 && (
-                                <div className="space-y-1">
-                                  {plan.tasks.map((tItem) => (
-                                    <div
-                                      key={tItem.id}
-                                      className="flex items-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5"
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => handleToggleTask(goal.id, tItem.id)}
-                                        className={`flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded border ${
-                                          tItem.done
-                                            ? 'border-emerald-600 bg-emerald-600 text-white'
-                                            : 'border-[var(--app-border-strong)] text-transparent'
-                                        }`}
-                                      >
-                                        <Check className="h-3 w-3" />
-                                      </button>
-                                      <span
-                                        className={`min-w-0 flex-1 ${
-                                          tItem.done
-                                            ? 'text-[var(--app-ink-muted)] line-through'
-                                            : 'text-[var(--app-ink)]'
-                                        }`}
-                                      >
-                                        {tItem.title}
-                                      </span>
-                                      <span
-                                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${PRIORITY_CLASSES[tItem.priority]}`}
-                                      >
-                                        {PRIORITY_LABELS[tItem.priority]}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleDeleteTask(goal.id, tItem.id)}
-                                        aria-label="Supprimer la tâche"
-                                        className="shrink-0 cursor-pointer text-[var(--app-ink-muted)] hover:text-rose-600"
-                                      >
-                                        <X className="h-3 w-3" />
-                                      </button>
-                                    </div>
-                                  ))}
+                  {nextPriorityTask && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTask(goal.id, nextPriorityTask.id)}
+                      className="flex w-full cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-gold)]/35 bg-[var(--app-gold)]/10 px-3 py-2 text-left text-xs"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--app-gold)]" />
+                      <span className="truncate font-medium text-[var(--app-ink)]">
+                        Prochaine étape : {nextPriorityTask.title}
+                      </span>
+                    </button>
+                  )}
+
+                  {/* Collapsible Goal Plan (Pourquoi, Comment, Obstacles, Soutien, Récompense, Étapes) */}
+                  <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPlanIds((prev) => ({
+                          ...prev,
+                          [goal.id]: !prev[goal.id],
+                        }))
+                      }
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold text-[var(--app-ink)]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <ListChecks className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                        Plan & étapes pour réussir
+                        {plan.tasks.length > 0 && (
+                          <span className="rounded-md bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[10px] tabular-nums text-[var(--app-accent)]">
+                            {tasksDone}/{plan.tasks.length}
+                          </span>
+                        )}
+                      </span>
+                      {planExpanded ? (
+                        <ChevronUp className="h-4 w-4 text-[var(--app-ink-muted)]" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 text-[var(--app-ink-muted)]" />
+                      )}
+                    </button>
+
+                    {planExpanded && (
+                      <div className="space-y-3 border-t border-[var(--app-border)] p-3 text-xs">
+                        <label className="block space-y-1">
+                          <span className="font-semibold text-[var(--app-gold)]">Pourquoi ?</span>
+                          <textarea
+                            rows={2}
+                            value={plan.why || ''}
+                            onChange={(e) =>
+                              updatePlan(goal.id, (c) => ({ ...c, why: e.target.value }))
+                            }
+                            placeholder="Motivation profonde & bénéfices…"
+                            className="w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                          />
+                        </label>
+
+                        <label className="block space-y-1">
+                          <span className="font-semibold text-[var(--app-gold)]">Comment ?</span>
+                          <textarea
+                            rows={2}
+                            value={plan.how || ''}
+                            onChange={(e) =>
+                              updatePlan(goal.id, (c) => ({ ...c, how: e.target.value }))
+                            }
+                            placeholder="Stratégie, moyens et rythme…"
+                            className="w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                          />
+                        </label>
+
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <label className="block min-w-0 space-y-1">
+                            <span className="font-semibold text-[var(--app-gold)]">
+                              Obstacles & solutions
+                            </span>
+                            <input
+                              type="text"
+                              value={plan.obstacles || ''}
+                              onChange={(e) =>
+                                updatePlan(goal.id, (c) => ({ ...c, obstacles: e.target.value }))
+                              }
+                              placeholder="Freins prévus + solutions"
+                              className="w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                            />
+                          </label>
+                          <label className="block min-w-0 space-y-1">
+                            <span className="font-semibold text-[var(--app-gold)]">
+                              Soutien & redevabilité
+                            </span>
+                            <input
+                              type="text"
+                              value={plan.accountability || ''}
+                              onChange={(e) =>
+                                updatePlan(goal.id, (c) => ({
+                                  ...c,
+                                  accountability: e.target.value,
+                                }))
+                              }
+                              placeholder="Mentor, ami, groupe…"
+                              className="w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="block space-y-1">
+                          <span className="font-semibold text-[var(--app-gold)]">Récompense</span>
+                          <input
+                            type="text"
+                            value={plan.reward || ''}
+                            onChange={(e) =>
+                              updatePlan(goal.id, (c) => ({ ...c, reward: e.target.value }))
+                            }
+                            placeholder="Votre récompense une fois accompli"
+                            className="w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                          />
+                        </label>
+
+                        <div className="space-y-1.5">
+                          <span className="font-semibold text-[var(--app-gold)]">
+                            Étapes & tâches concrètes
+                          </span>
+                          {plan.tasks.length > 0 && (
+                            <div className="space-y-1">
+                              {plan.tasks.map((tItem, idx) => (
+                                <div
+                                  key={tItem.id}
+                                  className="flex items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleTask(goal.id, tItem.id)}
+                                    className={`flex h-4.5 w-4.5 shrink-0 cursor-pointer items-center justify-center rounded border ${
+                                      tItem.done
+                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                        : 'border-[var(--app-border-strong)] text-transparent'
+                                    }`}
+                                  >
+                                    <Check className="h-3 w-3" />
+                                  </button>
+                                  <span
+                                    className={`min-w-0 flex-1 truncate ${
+                                      tItem.done
+                                        ? 'text-[var(--app-ink-muted)] line-through'
+                                        : 'text-[var(--app-ink)]'
+                                    }`}
+                                  >
+                                    {tItem.title}
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${PRIORITY_CLASSES[tItem.priority]}`}
+                                  >
+                                    {PRIORITY_LABELS[tItem.priority]}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveTask(goal.id, tItem.id, -1)}
+                                    disabled={idx === 0}
+                                    aria-label="Monter"
+                                    className="cursor-pointer p-0.5 text-[var(--app-ink-muted)] disabled:opacity-30"
+                                  >
+                                    <ArrowUp className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMoveTask(goal.id, tItem.id, 1)}
+                                    disabled={idx === plan.tasks.length - 1}
+                                    aria-label="Descendre"
+                                    className="cursor-pointer p-0.5 text-[var(--app-ink-muted)] disabled:opacity-30"
+                                  >
+                                    <ArrowDown className="h-3 w-3" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteTask(goal.id, tItem.id)}
+                                    aria-label="Supprimer la tâche"
+                                    className="shrink-0 cursor-pointer text-[var(--app-ink-muted)] hover:text-rose-600"
+                                  >
+                                    <X className="h-3 w-3" />
+                                  </button>
                                 </div>
-                              )}
-                              <div className="flex flex-wrap gap-1.5 pt-1">
-                                <input
-                                  type="text"
-                                  value={taskDraft.title}
-                                  onChange={(e) =>
-                                    setTaskDrafts((prev) => ({
-                                      ...prev,
-                                      [goal.id]: { ...taskDraft, title: e.target.value },
-                                    }))
-                                  }
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      e.preventDefault();
-                                      handleAddTask(goal.id);
-                                    }
-                                  }}
-                                  placeholder="Nouvelle tâche…"
-                                  className="min-w-[120px] flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
-                                />
-                                <select
-                                  value={taskDraft.priority}
-                                  onChange={(e) =>
-                                    setTaskDrafts((prev) => ({
-                                      ...prev,
-                                      [goal.id]: {
-                                        ...taskDraft,
-                                        priority: e.target.value as GoalTaskPriority,
-                                      },
-                                    }))
-                                  }
-                                  className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1.5 text-[11px] text-[var(--app-ink)]"
-                                >
-                                  <option value="high">Essentiel</option>
-                                  <option value="medium">Important</option>
-                                  <option value="low">Plus tard</option>
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={() => handleAddTask(goal.id)}
-                                  className="app-accent-btn cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold"
-                                >
-                                  <Plus className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
+                              ))}
                             </div>
-
-                            <label className="block space-y-1">
-                              <span className="font-semibold text-[var(--app-gold)]">
-                                3. Obstacles & solutions
-                              </span>
-                              <textarea
-                                rows={2}
-                                value={plan.obstacles || ''}
-                                onChange={(e) =>
-                                  updatePlan(goal.id, (c) => ({ ...c, obstacles: e.target.value }))
+                          )}
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <input
+                              type="text"
+                              value={taskDraft.title}
+                              onChange={(e) =>
+                                setTaskDrafts((prev) => ({
+                                  ...prev,
+                                  [goal.id]: { ...taskDraft, title: e.target.value },
+                                }))
+                              }
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddTask(goal.id);
                                 }
-                                placeholder="Qu’est-ce qui pourrait freiner, et comment y répondre ?"
-                                className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
-                              />
-                            </label>
-
-                            <label className="block space-y-1">
-                              <span className="font-semibold text-[var(--app-gold)]">
-                                4. Soutien & redevabilité
-                              </span>
-                              <input
-                                type="text"
-                                value={plan.accountability || ''}
-                                onChange={(e) =>
-                                  updatePlan(goal.id, (c) => ({
-                                    ...c,
-                                    accountability: e.target.value,
-                                  }))
-                                }
-                                placeholder="Mentor, ami, groupe de prière…"
-                                className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
-                              />
-                            </label>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Linked Habits (from HabitsView) */}
-                      {linkedHabits.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-[var(--app-ink-muted)]">
-                            Habitudes :
-                          </span>
-                          {linkedHabits.map((h) => (
-                            <button
-                              key={h.id}
-                              type="button"
-                              onClick={() => onNavigate?.('habits')}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                              }}
+                              placeholder="Nouvelle étape…"
+                              className="min-w-[120px] flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs text-[var(--app-ink)]"
+                            />
+                            <select
+                              value={taskDraft.priority}
+                              onChange={(e) =>
+                                setTaskDrafts((prev) => ({
+                                  ...prev,
+                                  [goal.id]: {
+                                    ...taskDraft,
+                                    priority: e.target.value as GoalTaskPriority,
+                                  },
+                                }))
+                              }
+                              className="rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-1.5 text-[11px] text-[var(--app-ink)]"
                             >
-                              <Flame className="h-3 w-3" />
-                              {h.title}
+                              <option value="high">Essentiel</option>
+                              <option value="medium">Important</option>
+                              <option value="low">Plus tard</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleAddTask(goal.id)}
+                              className="app-accent-btn cursor-pointer rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
                             </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Cross-Section Linked Resources */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--app-ink-muted)]">
-                            <Link2 className="h-3 w-3" />
-                            Ressources liées ({allLinked.length})
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setLinkSearch('');
-                              setLinkTypeFilter('all');
-                              setLinkingGoal(goal);
-                            }}
-                            className="cursor-pointer text-[11px] font-semibold text-[var(--app-accent)] hover:underline"
-                          >
-                            + Lier une ressource
-                          </button>
-                        </div>
-                        {allLinked.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5">
-                            {allLinked.map((res) => (
-                              <button
-                                key={res.key}
-                                type="button"
-                                onClick={() => handleJumpResource(res)}
-                                title={`Ouvrir dans ${GOAL_RESOURCE_TYPE_LABELS[res.type]}`}
-                                className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-[11px] text-[var(--app-ink)] transition hover:border-[var(--app-accent)] hover:text-[var(--app-accent)]"
-                              >
-                                <span className="shrink-0 font-semibold text-[var(--app-gold)]">
-                                  {GOAL_RESOURCE_TYPE_LABELS[res.type]}
-                                </span>
-                                <span className="max-w-[140px] truncate">· {res.title}</span>
-                                <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
-                              </button>
-                            ))}
                           </div>
-                        )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="mb-2 flex items-center justify-between text-xs">
-                        <span className="font-medium tabular-nums text-[#1C1917] dark:text-[#F2EFEA]">
-                          {goal.currentValue} / {goal.targetValue} {goal.unit || ''}
-                        </span>
-                        <span className="tabular-nums text-[#57534E] dark:text-[#A6A29A]">{pct}%</span>
-                      </div>
-                      <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-[#EFEBE3] dark:bg-[#252A32]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-200 ${
-                            goal.status === 'completed'
-                              ? 'bg-[#2F6F4E] dark:bg-[#6BC490]'
-                              : 'bg-[#1E3A5F] dark:bg-[#7EA6D8]'
-                          }`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => updateGoalProgress(goal, goal.currentValue - 1)}
-                            disabled={goal.currentValue <= 0}
-                            aria-label="Diminuer la progression"
-                            className="cursor-pointer rounded-md border border-[#E4DFD6] p-1.5 text-[#57534E] disabled:opacity-35 dark:border-[#2A2F38] dark:text-[#A6A29A]"
-                          >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateGoalProgress(goal, goal.currentValue + 1)}
-                            aria-label="Augmenter la progression"
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E4DFD6] px-2.5 py-1.5 text-xs font-medium text-[#1C1917] hover:border-[var(--app-accent)] dark:border-[#2A2F38] dark:text-[#F2EFEA]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>1 {goal.unit || ''}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setTimerGoalId(goal.id);
-                              setActiveTab('pomodoro');
-                              window.scrollTo({ top: 0, behavior: 'smooth' });
-                            }}
-                            title="Lancer une session Pomodoro pour cet objectif"
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-accent)]"
-                          >
-                            <Timer className="h-3.5 w-3.5" />
-                            <span>
-                              Pomodoro{goalSessionMins > 0 ? ` (${goalSessionMins}m)` : ''}
-                            </span>
-                          </button>
                         </div>
-                        {goal.status !== 'completed' ? (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await updateGoalProgress(goal, goal.targetValue);
-                              showToast('Objectif marqué comme atteint.');
-                            }}
-                            className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#2F6F4E] hover:underline dark:text-[#6BC490]"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            <span>Marquer atteint</span>
-                          </button>
-                        ) : (
-                          <span className="text-xs font-medium text-[#2F6F4E] dark:text-[#6BC490]">
-                            Accompli
-                          </span>
-                        )}
                       </div>
+                    )}
+                  </div>
+
+                  {/* Linked Habits */}
+                  {linkedHabits.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-[var(--app-ink-muted)]">
+                        Habitudes :
+                      </span>
+                      {linkedHabits.map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => onNavigate?.('habits')}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-600/30 bg-emerald-600/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300"
+                        >
+                          <Flame className="h-3 w-3" />
+                          {h.title}
+                        </button>
+                      ))}
                     </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </>
+                  )}
+
+                  {/* Cross-Section Linked Resources */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--app-ink-muted)]">
+                        <Link2 className="h-3 w-3" />
+                        Ressources liées ({allLinked.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLinkSearch('');
+                          setLinkTypeFilter('all');
+                          setLinkingGoal(goal);
+                        }}
+                        className="cursor-pointer text-[11px] font-semibold text-[var(--app-accent)] hover:underline"
+                      >
+                        + Lier une ressource
+                      </button>
+                    </div>
+                    {allLinked.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {allLinked.map((res) => (
+                          <button
+                            key={res.key}
+                            type="button"
+                            onClick={() => handleJumpResource(res)}
+                            title={`Ouvrir dans ${GOAL_RESOURCE_TYPE_LABELS[res.type]}`}
+                            className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 text-[11px] text-[var(--app-ink)] transition hover:border-[var(--app-accent)] hover:text-[var(--app-accent)]"
+                          >
+                            <span className="shrink-0 font-semibold text-[var(--app-gold)]">
+                              {GOAL_RESOURCE_TYPE_LABELS[res.type]}
+                            </span>
+                            <span className="max-w-[140px] truncate">· {res.title}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="font-medium tabular-nums text-[#1C1917] dark:text-[#F2EFEA]">
+                      {goal.currentValue} / {goal.targetValue} {goal.unit || ''}
+                    </span>
+                    <span className="tabular-nums text-[#57534E] dark:text-[#A6A29A]">{pct}%</span>
+                  </div>
+                  <div className="mb-3 h-1.5 w-full overflow-hidden rounded-full bg-[#EFEBE3] dark:bg-[#252A32]">
+                    <div
+                      className={`h-full rounded-full transition-all duration-200 ${
+                        goal.status === 'completed'
+                          ? 'bg-[#2F6F4E] dark:bg-[#6BC490]'
+                          : 'bg-[#1E3A5F] dark:bg-[#7EA6D8]'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => updateGoalProgress(goal, goal.currentValue - 1)}
+                        disabled={goal.currentValue <= 0}
+                        aria-label="Diminuer la progression"
+                        className="cursor-pointer rounded-md border border-[#E4DFD6] p-1.5 text-[#57534E] disabled:opacity-35 dark:border-[#2A2F38] dark:text-[#A6A29A]"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateGoalProgress(goal, goal.currentValue + 1)}
+                        aria-label="Augmenter la progression"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E4DFD6] px-2.5 py-1.5 text-xs font-medium text-[#1C1917] hover:border-[var(--app-accent)] dark:border-[#2A2F38] dark:text-[#F2EFEA]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>1 {goal.unit || ''}</span>
+                      </button>
+                    </div>
+                    {goal.status !== 'completed' ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await updateGoalProgress(goal, goal.targetValue);
+                          showToast('Objectif marqué comme atteint.');
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium text-[#2F6F4E] hover:underline dark:text-[#6BC490]"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Marquer atteint</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs font-medium text-[#2F6F4E] dark:text-[#6BC490]">
+                        Accompli
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
       )}
 
       {/* Cross-Section Resource Linker Modal */}

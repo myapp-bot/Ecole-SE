@@ -17,12 +17,16 @@ import {
 } from 'lucide-react';
 import { AmbientSoundEngine } from '../lib/audio';
 import { AMBIENT_SOUNDS, todayIso } from '../lib/constants';
+import { notifyLocalExtrasMutated } from '../lib/extrasEvents';
+import type { HabitItem } from '../lib/goalExtras';
 import type { AmbientSoundId, SpiritualGoal } from '../lib/types';
 
 export interface GoalFocusSession {
   id: string;
   goalId: string;
   goalTitle: string;
+  habitId?: string;
+  habitTitle?: string;
   mode: 'pomodoro' | 'session';
   durationMinutes: number;
   date: string; // YYYY-MM-DD
@@ -46,6 +50,7 @@ export function loadGoalSessions(): GoalFocusSession[] {
 export function saveGoalSessions(list: GoalFocusSession[]): void {
   try {
     localStorage.setItem(SESSIONS_KEY, JSON.stringify(list.slice(0, 200)));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore quota
   }
@@ -108,17 +113,21 @@ const POMODORO_PRESETS = [
 
 interface GoalFocusTimerProps {
   goals: SpiritualGoal[];
+  habits?: HabitItem[];
   sessions: GoalFocusSession[];
   initialGoalId?: string;
-  onSessionCompleted: (session: GoalFocusSession, incrementGoal: boolean) => void;
+  initialHabitId?: string;
+  onSessionCompleted: (session: GoalFocusSession, autoTrack: boolean) => void;
   onDeleteSession: (id: string) => void;
   onClose?: () => void;
 }
 
 export function GoalFocusTimer({
   goals,
+  habits = [],
   sessions,
   initialGoalId,
+  initialHabitId,
   onSessionCompleted,
   onDeleteSession,
   onClose,
@@ -153,8 +162,11 @@ export function GoalFocusTimer({
   const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
 
+  const [selectedHabitId, setSelectedHabitId] = useState<string>(
+    initialHabitId || habits[0]?.id || ''
+  );
   const [selectedGoalId, setSelectedGoalId] = useState<string>(
-    initialGoalId || goals.find((g) => g.status === 'active')?.id || goals[0]?.id || ''
+    initialGoalId || ''
   );
 
   const phaseTotalRef = useRef(focusMinutes * 60);
@@ -227,15 +239,30 @@ export function GoalFocusTimer({
   };
 
   useEffect(() => {
-    if (initialGoalId) {
+    if (initialGoalId !== undefined) {
       setSelectedGoalId(initialGoalId);
     }
   }, [initialGoalId]);
 
-  const activeGoal = useMemo(
-    () => goals.find((g) => g.id === selectedGoalId) || null,
-    [goals, selectedGoalId]
+  useEffect(() => {
+    if (initialHabitId !== undefined) {
+      setSelectedHabitId(initialHabitId);
+      const h = habits.find((x) => x.id === initialHabitId);
+      if (h?.linkedGoalId) {
+        setSelectedGoalId(h.linkedGoalId);
+      }
+    }
+  }, [initialHabitId, habits]);
+
+  const activeHabit = useMemo(
+    () => habits.find((h) => h.id === selectedHabitId) || null,
+    [habits, selectedHabitId]
   );
+
+  const activeGoal = useMemo(() => {
+    const gid = selectedGoalId || activeHabit?.linkedGoalId || '';
+    return goals.find((g) => g.id === gid) || null;
+  }, [goals, selectedGoalId, activeHabit]);
 
   const applyPreset = (id: string) => {
     const p = POMODORO_PRESETS.find((x) => x.id === id);
@@ -266,14 +293,16 @@ export function GoalFocusTimer({
     const entry: GoalFocusSession = {
       id: `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       goalId: activeGoal?.id || '',
-      goalTitle: activeGoal?.title || 'Session de discipline',
+      goalTitle: activeHabit?.title || activeGoal?.title || 'Session d’habitude',
+      habitId: activeHabit?.id,
+      habitTitle: activeHabit?.title,
       mode,
       durationMinutes,
       date: todayIso(),
       completedAt: new Date().toISOString(),
       note: note.trim() || undefined,
     };
-    onSessionCompleted(entry, Boolean(autoIncrement && activeGoal));
+    onSessionCompleted(entry, Boolean(autoIncrement && (activeHabit || activeGoal)));
     setNote('');
   };
 
@@ -352,10 +381,10 @@ export function GoalFocusTimer({
           <Timer className="h-5 w-5 text-[var(--app-accent)]" />
           <div>
             <h2 className="font-serif text-xl font-semibold text-[var(--app-ink)]">
-              Sessions & Pomodoro d’habitudes
+              Pomodoro & Sessions d’habitudes
             </h2>
             <p className="text-[11px] text-[var(--app-ink-muted)]">
-              Concentrez-vous sur un objectif avec un minuteur doux et enregistrez votre constance.
+              Concentrez-vous sur une habitude avec musique ou ambiance de fond et validez votre série.
             </p>
           </div>
         </div>
@@ -564,14 +593,39 @@ export function GoalFocusTimer({
               </div>
             )}
 
+            {habits.length > 0 && (
+              <label className="block space-y-1 text-xs">
+                <span className="text-[var(--app-ink-muted)]">Habitude pratiquée</span>
+                <select
+                  value={selectedHabitId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedHabitId(nextId);
+                    const matched = habits.find((x) => x.id === nextId);
+                    if (matched?.linkedGoalId) {
+                      setSelectedGoalId(matched.linkedGoalId);
+                    }
+                  }}
+                  className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs text-[var(--app-ink)]"
+                >
+                  <option value="">— Session libre (sans habitude liée) —</option>
+                  {habits.map((h) => (
+                    <option key={h.id} value={h.id}>
+                      {h.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <label className="block space-y-1 text-xs">
-              <span className="text-[var(--app-ink-muted)]">Objectif lié</span>
+              <span className="text-[var(--app-ink-muted)]">Objectif lié (facultatif)</span>
               <select
                 value={selectedGoalId}
                 onChange={(e) => setSelectedGoalId(e.target.value)}
                 className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs text-[var(--app-ink)]"
               >
-                <option value="">— Session libre (sans objectif lié) —</option>
+                <option value="">— Aucun objectif lié —</option>
                 {goals.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.title} ({g.currentValue}/{g.targetValue} {g.unit || ''})
@@ -589,7 +643,7 @@ export function GoalFocusTimer({
               className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-xs text-[var(--app-ink)]"
             />
 
-            {activeGoal && (
+            {(activeHabit || activeGoal) && (
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--app-ink-muted)]">
                 <input
                   type="checkbox"
@@ -597,7 +651,11 @@ export function GoalFocusTimer({
                   onChange={(e) => setAutoIncrement(e.target.checked)}
                   className="accent-[var(--app-accent)]"
                 />
-                <span>Avancer « {activeGoal.title} » de +1 à la fin de la session</span>
+                <span>
+                  {activeHabit
+                    ? `Cocher « ${activeHabit.title} » aujourd’hui${activeGoal ? ` (+1 sur « ${activeGoal.title} »)` : ''}`
+                    : `Avancer « ${activeGoal?.title} » de +1 à la fin de la session`}
+                </span>
               </label>
             )}
 

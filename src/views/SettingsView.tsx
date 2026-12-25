@@ -3,6 +3,7 @@ import {
   Activity,
   AlignJustify,
   AlignLeft,
+  AlertTriangle,
   Bell,
   Check,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   Cloud,
   Download,
   ExternalLink,
+  FileUp,
   Globe,
   HardDrive,
   HelpCircle,
@@ -22,8 +24,10 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Shield,
   Trash2,
   Upload,
+  User,
 } from 'lucide-react';
 import { APP_THEMES, ASSETS, formatBytes, formatFrenchDate, SYNC_MODE_LABELS } from '../lib/constants';
 import {
@@ -72,7 +76,13 @@ import {
   type BibleBarStyle,
   type CustomThemePrefs,
 } from '../lib/themePrefs';
-import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
+import {
+  exportAllAsJson,
+  exportAllAsMarkdown,
+  parseAndValidateBackupJson,
+  type BackupParseResult,
+} from '../lib/exportData';
+import { loadLocalWorkspaceExtras } from '../lib/localStore';
 import { MarkdownText } from '../components/MarkdownText';
 import { AiUsageStatsCard } from '../components/AiUsageStatsCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
@@ -80,6 +90,8 @@ import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { BIBLE_DOWNLOAD_FOLDER_URL } from '../lib/mysword';
 import type { ReaderFont, ReaderTheme, SyncMode, UserProfile } from '../lib/types';
+
+type SettingsTab = 'appearance' | 'backup' | 'ai' | 'profile';
 
 interface SettingsViewProps {
   onOpenGuide?: () => void;
@@ -131,10 +143,12 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
     sermonNotes,
     meditations,
     affirmations,
+    restoreWorkspaceBackup,
     showToast,
   } = useWorkspace();
   const { language, setLanguage, t } = useLanguage();
 
+  const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
   const [displayName, setDisplayName] = useState(profile?.displayName || '');
   const [fontSizeDraft, setFontSizeDraft] = useState<number>(profile?.readerFontSize || 18);
   const fontSizeTimerRef = useRef<number | null>(null);
@@ -187,6 +201,15 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
   const [heroBusy, setHeroBusy] = useState(false);
   const [heroTextPrefs, updateHeroTextPrefs, resetHeroTextPrefs] = useHeroBannerPrefs();
   const heroInputRef = useRef<HTMLInputElement | null>(null);
+
+  // JSON Backup Import state
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupPreview, setBackupPreview] = useState<{
+    fileName: string;
+    result: BackupParseResult;
+  } | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -432,8 +455,9 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
 
   const licenseValidOffline = isLicenseCurrentlyValidOffline(cfLicense);
 
-  const exportPayload = {
+  const buildExportPayload = () => ({
     displayName: profile?.displayName || user?.displayName || 'utilisateur',
+    profile,
     goals,
     gratitude,
     dialogues,
@@ -447,17 +471,54 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
     sermonNotes,
     meditations,
     affirmations,
+    ...loadLocalWorkspaceExtras(),
+  });
+
+  const handleSelectBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setConfirmReplaceOpen(false);
+    try {
+      const text = await file.text();
+      const result = parseAndValidateBackupJson(text);
+      setBackupPreview({ fileName: file.name, result });
+    } catch {
+      setBackupPreview({
+        fileName: file.name,
+        result: { ok: false, error: 'Impossible de lire ce fichier.' },
+      });
+    }
   };
 
+  const handleApplyBackupRestore = async (mode: 'merge' | 'replace') => {
+    if (!backupPreview || !backupPreview.result.ok) return;
+    setRestoringBackup(true);
+    try {
+      await restoreWorkspaceBackup(backupPreview.result.data, mode);
+      setBackupPreview(null);
+      setConfirmReplaceOpen(false);
+    } finally {
+      setRestoringBackup(false);
+    }
+  };
+
+  const settingsTabs: { id: SettingsTab; label: string; icon: typeof Palette }[] = [
+    { id: 'appearance', label: t.settings.tabAppearance, icon: Palette },
+    { id: 'backup', label: t.settings.tabBackup, icon: HardDrive },
+    { id: 'ai', label: t.settings.tabAi, icon: Shield },
+    { id: 'profile', label: t.settings.tabProfile, icon: User },
+  ];
+
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-10">
+    <div className="mx-auto max-w-4xl min-w-0 space-y-6 pb-10">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium tracking-[0.14em] uppercase text-[var(--app-gold)]">
             Personnalisation & autonomie
           </p>
           <h1 className="mt-1 font-serif text-3xl text-[var(--app-ink)] sm:text-4xl">
-            Préférences, thèmes & sync
+            {t.sectionTitles.settings}
           </h1>
           <p className="mt-1 text-sm text-[var(--app-ink-muted)]">
             Choisissez votre ambiance visuelle, votre mode de synchronisation et vos rappels quotidiens.
@@ -470,13 +531,39 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
             className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
           >
             <HelpCircle className="h-3.5 w-3.5 text-[var(--app-gold)]" />
-            Guide licence & sync
+            {t.common.guide}
           </button>
         )}
       </div>
 
-      {/* Language Selector (FR / MG) & Download Resources (Google Drive) */}
-      <div className="grid gap-4 md:grid-cols-2">
+      {/* Responsive Settings Tabs */}
+      <nav
+        aria-label="Catégories de réglages"
+        className="grid grid-cols-2 gap-1.5 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-1.5 sm:grid-cols-4"
+      >
+        {settingsTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
+                active
+                  ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-xs ring-1 ring-[var(--app-border)]'
+                  : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{tab.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Language Selector (FR / MG) */}
+      {activeTab === 'appearance' && (
         <section className="app-surface space-y-3 rounded-2xl p-5">
           <div className="flex items-start gap-2.5">
             <Globe className="mt-0.5 h-5 w-5 shrink-0 text-[var(--app-accent)]" />
@@ -518,7 +605,9 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
             </button>
           </div>
         </section>
+      )}
 
+      {activeTab === 'backup' && (
         <section className="app-surface space-y-3 rounded-2xl p-5">
           <div className="flex items-start gap-2.5">
             <Download className="mt-0.5 h-5 w-5 shrink-0 text-[var(--app-gold)]" />
@@ -539,10 +628,11 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
             {t.common.openDrive}
           </a>
         </section>
-      </div>
+      )}
 
       {/* 5 Premium Themes Gallery */}
-      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+      {activeTab === 'appearance' && (
+        <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <div>
           <h2 className="font-serif text-2xl text-[var(--app-ink)]">Thèmes premium</h2>
           <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
@@ -775,8 +865,10 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           </div>
         </div>
       </section>
+      )}
 
       {/* Parallel Sync Mode & Cloudflare Paid License */}
+      {activeTab === 'backup' && (
       <section className="app-surface space-y-5 rounded-2xl p-5 sm:p-6">
         <div>
           <h2 className="font-serif text-2xl text-[var(--app-ink)]">
@@ -1264,8 +1356,10 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           </div>
         )}
       </section>
+      )}
 
       {/* Profile */}
+      {activeTab === 'profile' && (
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <h2 className="font-serif text-2xl text-[var(--app-ink)]">Profil</h2>
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -1285,8 +1379,11 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           </button>
         </div>
       </section>
+      )}
 
-      {/* Global Typography & Formatting Preferences */}
+      {/* Global Typography, Reader, Hero & Motivation Banner */}
+      {activeTab === 'appearance' && (
+      <>
       <section className="app-surface space-y-5 rounded-2xl p-5 sm:p-6">
         <div>
           <h2 className="font-serif text-2xl text-[var(--app-ink)]">
@@ -1820,8 +1917,11 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           </div>
         </div>
       </section>
+      </>
+      )}
 
       {/* Reminders */}
+      {activeTab === 'profile' && (
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-serif text-2xl text-[var(--app-ink)]">Rappels quotidiens</h2>
@@ -1870,8 +1970,11 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           ))}
         </div>
       </section>
+      )}
 
-      {/* AI Privacy Controls */}
+      {/* AI Privacy Controls & Usage Stats */}
+      {activeTab === 'ai' && (
+      <>
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <h2 className="font-serif text-2xl text-[var(--app-ink)]">Confidentialité & accès de l’IA</h2>
         <p className="text-xs leading-relaxed text-[var(--app-ink-muted)]">
@@ -1907,41 +2010,214 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
 
       {/* AI Usage & Cost Statistics */}
       <AiUsageStatsCard />
+      </>
+      )}
 
-      {/* PWA Install */}
+      {/* PWA Install & Complete Export / JSON Restore */}
+      {activeTab === 'backup' && (
+      <>
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <h2 className="font-serif text-2xl text-[var(--app-ink)]">Application mobile & hors ligne</h2>
         <PWAInstallButton variant="card" />
       </section>
 
-      {/* Export */}
-      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
-        <h2 className="font-serif text-2xl text-[var(--app-ink)]">Sauvegarde & export</h2>
+      <section className="app-surface space-y-5 rounded-2xl p-5 sm:p-6">
+        <div>
+          <h2 className="font-serif text-2xl text-[var(--app-ink)]">
+            {t.settings.backupExportTitle}
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+            Inclut objectifs, habitudes, plans d’action, études bibliques, articles, journaux, méditations, déclarations et préférences.
+          </p>
+        </div>
+
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
             onClick={() => {
-              exportAllAsJson(exportPayload);
-              showToast('Archive JSON téléchargée.');
+              exportAllAsJson(buildExportPayload());
+              showToast('Archive JSON complète téléchargée.');
             }}
-            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] px-4 text-xs font-medium"
+            className="app-accent-btn inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-semibold"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Exporter en JSON</span>
+            <span>{t.settings.exportJson}</span>
           </button>
           <button
             type="button"
             onClick={() => {
-              exportAllAsMarkdown(exportPayload);
-              showToast('Archive Markdown téléchargée.');
+              exportAllAsMarkdown(buildExportPayload());
+              showToast('Archive Markdown complète téléchargée.');
             }}
-            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] px-4 text-xs font-medium"
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-4 text-xs font-medium text-[var(--app-ink)]"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Exporter en Markdown</span>
+            <span>{t.settings.exportMd}</span>
           </button>
         </div>
+
+        <div className="space-y-3 border-t border-[var(--app-border)] pt-4">
+          <div>
+            <h3 className="font-serif text-lg font-medium text-[var(--app-ink)]">
+              {t.settings.importJsonTitle}
+            </h3>
+            <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+              {t.settings.importJsonDesc}
+            </p>
+          </div>
+
+          <input
+            ref={backupFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handleSelectBackupFile}
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            disabled={restoringBackup}
+            onClick={() => backupFileInputRef.current?.click()}
+            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-4 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)] disabled:opacity-50"
+          >
+            <FileUp className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            <span>{t.settings.chooseJsonFile}</span>
+          </button>
+
+          {backupPreview && !backupPreview.result.ok && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+              <span>
+                <strong>{backupPreview.fileName}</strong> : {backupPreview.result.error}
+              </span>
+              <button
+                type="button"
+                onClick={() => setBackupPreview(null)}
+                className="cursor-pointer font-semibold underline"
+              >
+                {t.settings.cancelImport}
+              </button>
+            </div>
+          )}
+
+          {backupPreview && backupPreview.result.ok && (
+            <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-[var(--app-ink)]">
+                    {backupPreview.fileName}
+                  </p>
+                  <p className="text-[11px] text-[var(--app-ink-muted)]">
+                    {t.settings.previewDetected}
+                    {backupPreview.result.exportedAt
+                      ? ` · ${new Date(backupPreview.result.exportedAt).toLocaleString(
+                          language === 'mg' ? 'mg-MG' : 'fr-FR'
+                        )}`
+                      : ''}
+                    {backupPreview.result.displayName
+                      ? ` · ${backupPreview.result.displayName}`
+                      : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => {
+                    setBackupPreview(null);
+                    setConfirmReplaceOpen(false);
+                  }}
+                  className="cursor-pointer text-xs text-[var(--app-ink-muted)] hover:underline"
+                >
+                  {t.settings.cancelImport}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                {(
+                  [
+                    ['Objectifs', backupPreview.result.summary.goals],
+                    ['Habitudes', backupPreview.result.summary.habits],
+                    ['Gratitudes', backupPreview.result.summary.gratitude],
+                    ['Dialogues', backupPreview.result.summary.dialogues],
+                    ['Directives', backupPreview.result.summary.divineInstructions],
+                    ['Prières', backupPreview.result.summary.prayers],
+                    ['Témoignages', backupPreview.result.summary.testimonies],
+                    ['Études bib.', backupPreview.result.summary.bibleStudies],
+                    ['Articles', backupPreview.result.summary.articles],
+                    ['Prédications', backupPreview.result.summary.sermons],
+                    ['Notes sermon', backupPreview.result.summary.sermonNotes],
+                    ['Méditations', backupPreview.result.summary.meditations],
+                    ['Déclarations', backupPreview.result.summary.affirmations],
+                    ['Notes Bible', backupPreview.result.summary.bibleNotes],
+                    ['Jours lecture', backupPreview.result.summary.readingDays],
+                    ['Livres', backupPreview.result.summary.books],
+                  ] as [string, number][]
+                )
+                  .filter(([, count]) => count > 0)
+                  .map(([label, count]) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5"
+                    >
+                      <span className="truncate text-[var(--app-ink-muted)]">{label}</span>
+                      <span className="ml-1 font-semibold tabular-nums text-[var(--app-ink)]">
+                        {count}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+
+              {confirmReplaceOpen && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--app-ink)]">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                    Les données locales actuelles seront remplacées par ce fichier. Continuer ?
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={restoringBackup}
+                      onClick={() => handleApplyBackupRestore('replace')}
+                      className="cursor-pointer rounded-md bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white disabled:opacity-50"
+                    >
+                      Confirmer le remplacement
+                    </button>
+                    <button
+                      type="button"
+                      disabled={restoringBackup}
+                      onClick={() => setConfirmReplaceOpen(false)}
+                      className="cursor-pointer rounded-md border border-[var(--app-border)] px-2.5 py-1.5 text-[11px]"
+                    >
+                      {t.settings.cancelImport}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => handleApplyBackupRestore('merge')}
+                  className="app-accent-btn inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50"
+                >
+                  {restoringBackup && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{t.settings.mergeRestore}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={restoringBackup}
+                  onClick={() => setConfirmReplaceOpen(true)}
+                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-rose-400/50 bg-[var(--app-surface)] px-3.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 disabled:opacity-50 dark:text-rose-400"
+                >
+                  <span>{t.settings.replaceRestore}</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </section>
+      </>
+      )}
     </div>
   );
 }

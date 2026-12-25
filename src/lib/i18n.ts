@@ -99,6 +99,16 @@ export interface TranslationDict {
     shortcutPreachingDesc: string;
     shortcutSermonNotes: string;
     shortcutSermonNotesDesc: string;
+    shortcutHabits: string;
+    shortcutHabitsDesc: string;
+    shortcutArticles: string;
+    shortcutArticlesDesc: string;
+    habitsTodayTitle: string;
+    noHabitsToday: string;
+    createHabit: string;
+    habitDoneToday: string;
+    habitStreakDays: string;
+    habitsCompletedRatio: string;
     goalsProgress: string;
     viewAll: string;
     noActiveGoals: string;
@@ -252,6 +262,51 @@ export interface TranslationDict {
     installedLabel: string;
     installingLabel: string;
   };
+  habits: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    newHabit: string;
+    tabHabits: string;
+    tabStats: string;
+    tabPomodoro: string;
+  };
+  articles: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    newArticle: string;
+    searchPlaceholder: string;
+  };
+  aiStats: {
+    title: string;
+    subtitle: string;
+    reset: string;
+    today: string;
+    thisMonth: string;
+    tokensEstimated: string;
+    totalCumulative: string;
+    calls: string;
+    requests: string;
+    breakdownByFeature: string;
+    empty: string;
+  };
+  settings: {
+    tabAppearance: string;
+    tabBackup: string;
+    tabAi: string;
+    tabProfile: string;
+    backupExportTitle: string;
+    exportJson: string;
+    exportMd: string;
+    importJsonTitle: string;
+    importJsonDesc: string;
+    chooseJsonFile: string;
+    mergeRestore: string;
+    replaceRestore: string;
+    cancelImport: string;
+    previewDetected: string;
+  };
 }
 
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
@@ -391,6 +446,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       shortcutPreachingDesc: 'Plans, IA & Mode Chaire',
       shortcutSermonNotes: 'Notes de sermons',
       shortcutSermonNotesDesc: 'Notes & audio compressé',
+      shortcutHabits: 'Habitudes & Pomodoro',
+      shortcutHabitsDesc: 'habitude(s) active(s) · Série & minuteur',
+      shortcutArticles: 'Articles chrétiens',
+      shortcutArticlesDesc: 'article(s) enregistré(s) · Lectures & notes',
+      habitsTodayTitle: 'Habitudes du jour',
+      noHabitsToday: 'Aucune habitude enregistrée pour le moment.',
+      createHabit: 'Créer une habitude',
+      habitDoneToday: 'Fait aujourd’hui',
+      habitStreakDays: 'j de suite',
+      habitsCompletedRatio: 'complétée(s) aujourd’hui',
       goalsProgress: 'Progression de vos objectifs',
       viewAll: 'Tout voir',
       noActiveGoals: 'Aucun objectif spirituel actif pour le moment.',
@@ -552,6 +617,56 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       installedLabel: 'Installé',
       installingLabel: 'Installation…',
     },
+    habits: {
+      eyebrow: 'Discipline quotidienne · Continuité & Focus',
+      title: 'Habitudes & Pomodoro',
+      subtitle:
+        'Suivez vos habitudes quotidiennes avec icônes personnalisées, unités modifiables, statistiques et minuteur Pomodoro avec ambiance sonore.',
+      newHabit: 'Nouvelle habitude',
+      tabHabits: 'Mes habitudes',
+      tabStats: 'Statistiques',
+      tabPomodoro: 'Pomodoro & Focus',
+    },
+    articles: {
+      eyebrow: 'Lectures & Réseaux sociaux · Ressources chrétiennes',
+      title: 'Articles chrétiens',
+      subtitle:
+        'Sauvegardez vos enseignements, publications Facebook/Instagram/YouTube, blogs ou extraits édifiants avec versets associés.',
+      newArticle: 'Nouvel article',
+      searchPlaceholder: 'Rechercher un article, auteur, source ou tag…',
+    },
+    aiStats: {
+      title: 'Statistiques d’utilisation IA',
+      subtitle:
+        'Suivi local de vos appels IA et estimation indicative du coût en Pay-as-you-go (Gemini Helium).',
+      reset: 'Réinitialiser',
+      today: 'Aujourd’hui',
+      thisMonth: 'Ce mois-ci',
+      tokensEstimated: 'Tokens estimés',
+      totalCumulative: 'Total cumulé',
+      calls: 'appels',
+      requests: 'requêtes',
+      breakdownByFeature: 'Répartition par fonction',
+      empty:
+        'Aucun appel IA enregistré sur cet appareil pour le moment. Les statistiques se rempliront automatiquement dès votre prochaine utilisation.',
+    },
+    settings: {
+      tabAppearance: 'Apparence & Langue',
+      tabBackup: 'Sauvegarde & Sync',
+      tabAi: 'IA & Statistiques',
+      tabProfile: 'Profil & Rappels',
+      backupExportTitle: 'Sauvegarde, export & restauration',
+      exportJson: 'Exporter tout en JSON',
+      exportMd: 'Exporter en Markdown',
+      importJsonTitle: 'Restaurer une sauvegarde JSON',
+      importJsonDesc:
+        'Importez un fichier exporté précédemment (ecole-saint-esprit-export-*.json) pour restaurer vos objectifs, habitudes, journaux, études bibliques, articles et préférences.',
+      chooseJsonFile: 'Choisir un fichier .json',
+      mergeRestore: 'Fusionner avec l’existant',
+      replaceRestore: 'Remplacer toutes les données',
+      cancelImport: 'Annuler',
+      previewDetected: 'Éléments détectés dans la sauvegarde',
+    },
   },
   mg: {
     appName: 'Sekolin’ny Fanahy Masina',
@@ -689,6 +804,16 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       shortcutPreachingDesc: 'Drafitra, IA & Fomba fitoriana',
       shortcutSermonNotes: 'Naoty toriteny',
       shortcutSermonNotesDesc: 'Naoty & rakipeo voatsindry',
+      shortcutHabits: 'Fahazarana & Pomodoro',
+      shortcutHabitsDesc: 'fahazarana · Fitohizana & fameram-potoana',
+      shortcutArticles: 'Lahatsoratra kristiana',
+      shortcutArticlesDesc: 'lahatsoratra voatahiry · Vakiana & naoty',
+      habitsTodayTitle: 'Fahazarana anio',
+      noHabitsToday: 'Mbola tsy misy fahazarana voasoratra.',
+      createHabit: 'Hamorona fahazarana',
+      habitDoneToday: 'Vita anio',
+      habitStreakDays: 'andro nifanesy',
+      habitsCompletedRatio: 'vita anio',
       goalsProgress: 'Fandrosoan’ny tanjonao',
       viewAll: 'Hijery ny rehetra',
       noActiveGoals: 'Tsy mbola misy tanjona ara-panahy mandeha amin’izao.',
@@ -849,6 +974,56 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
         'Famaritana ara-baiboly 3 965 (teny anglisy) misy rohy andininy mihoatra ny 24 000 azo tsindriana tsy mila aterineto.',
       installedLabel: 'Tafiditra',
       installingLabel: 'Eo am-pampidirana…',
+    },
+    habits: {
+      eyebrow: 'Fifehezana isan’andro · Fitohizana & Fifantohana',
+      title: 'Fahazarana & Pomodoro',
+      subtitle:
+        'Araho ny fahazaranao isan’andro miaraka amin’ny sary famantarana, maridrefy azo ovaina, antontan’isa ary fameram-potoana Pomodoro misy feo manodidina.',
+      newHabit: 'Fahazarana vaovao',
+      tabHabits: 'Ny fahazarako',
+      tabStats: 'Antontan’isa',
+      tabPomodoro: 'Pomodoro & Fifantohana',
+    },
+    articles: {
+      eyebrow: 'Famakiana & Tambajotra · Loharano kristiana',
+      title: 'Lahatsoratra kristiana',
+      subtitle:
+        'Tehirizo eto ny fampianarana, lahatsoratra Facebook/Instagram/YouTube, bilaogy na teny mampahery miaraka amin’ny andininy.',
+      newArticle: 'Lahatsoratra vaovao',
+      searchPlaceholder: 'Hitady lahatsoratra, mpanoratra, loharano…',
+    },
+    aiStats: {
+      title: 'Antontan’isa fampiasana IA',
+      subtitle:
+        'Fanarahana eo an-toerana ny fangatahana IA sy tombam-bidy Pay-as-you-go (Gemini Helium).',
+      reset: 'Hamerina',
+      today: 'Anio',
+      thisMonth: 'Ity volana ity',
+      tokensEstimated: 'Tokens tombanana',
+      totalCumulative: 'Fitambarany',
+      calls: 'fangatahana',
+      requests: 'fangatahana',
+      breakdownByFeature: 'Fizarana araka ny asa',
+      empty:
+        'Mbola tsy misy fampiasana IA voarakitra eto amin’ity fitaovana ity. Hisy tarehimarika eto raha vao mampiasa IA ianao.',
+    },
+    settings: {
+      tabAppearance: 'Endrika & Fiteny',
+      tabBackup: 'Fitehirizana & Sync',
+      tabAi: 'IA & Antontan’isa',
+      tabProfile: 'Mombamomba & Fampahatsiahivana',
+      backupExportTitle: 'Fitehirizana, famoahana & famerenana',
+      exportJson: 'Avoaka rehetra (JSON)',
+      exportMd: 'Avoaka Markdown',
+      importJsonTitle: 'Hamerina tahiry JSON',
+      importJsonDesc:
+        'Ampidiro rakitra JSON efa navoaka teo aloha mba hamerenana ny tanjona, fahazarana, diary, fandalinana Baiboly, lahatsoratra ary fikirakirana.',
+      chooseJsonFile: 'Hisafidy rakitra .json',
+      mergeRestore: 'Atambatra amin’izay misy',
+      replaceRestore: 'Soloy avokoa ny angona',
+      cancelImport: 'Ajanona',
+      previewDetected: 'Angona hita tao amin’ilay rakitra',
     },
   },
 };

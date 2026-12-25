@@ -1,3 +1,4 @@
+import { notifyLocalExtrasMutated } from './extrasEvents';
 import type { AmbientSoundId } from './types';
 
 export interface AffirmationPlaylist {
@@ -36,6 +37,7 @@ export function loadAffirmationPlaylists(): AffirmationPlaylist[] {
 export function saveAffirmationPlaylists(playlists: AffirmationPlaylist[]): void {
   try {
     localStorage.setItem(PLAYLISTS_KEY, JSON.stringify(playlists));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore quota errors
   }

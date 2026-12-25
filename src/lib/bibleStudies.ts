@@ -1,4 +1,5 @@
 import { getCanonicalBook, resolveBookNumberByName } from './bible';
+import { notifyLocalExtrasMutated } from './extrasEvents';
 
 export type BibleStudyStatus = 'draft' | 'in_progress' | 'completed' | 'ready';
 
@@ -67,6 +68,7 @@ export function loadBibleStudies(): BibleStudyNotebook[] {
 export function saveBibleStudies(studies: BibleStudyNotebook[]): void {
   try {
     localStorage.setItem(STUDIES_STORAGE_KEY, JSON.stringify(studies));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore storage quota errors
   }

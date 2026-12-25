@@ -87,7 +87,7 @@ export function CategorySelect({
 
   if (mode === 'add' || mode === 'edit') {
     return (
-      <div className={`flex min-w-0 items-center gap-1.5 ${className}`}>
+      <div className={`flex w-full max-w-full min-w-0 flex-wrap items-center gap-1.5 ${className}`}>
         <input
           type="text"
           value={draftName}
@@ -105,40 +105,42 @@ export function CategorySelect({
           maxLength={60}
           placeholder={mode === 'edit' ? 'Renommer la catégorie…' : placeholder}
           autoFocus
-          className="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[var(--app-accent)] bg-[var(--app-bg)] px-3 text-sm text-[var(--app-ink)] focus:outline-none"
+          className="min-h-[40px] w-0 min-w-[120px] flex-1 rounded-lg border border-[var(--app-accent)] bg-[var(--app-bg)] px-3 text-sm text-[var(--app-ink)] focus:outline-none"
         />
-        <button
-          type="button"
-          onClick={handleConfirm}
-          aria-label={mode === 'edit' ? 'Enregistrer le nouveau nom' : 'Valider la catégorie'}
-          title={mode === 'edit' ? 'Renommer' : 'Ajouter'}
-          className="app-accent-btn flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg"
-        >
-          <Check className="h-4 w-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setDraftName('');
-            setMode('idle');
-          }}
-          aria-label="Annuler"
-          title="Annuler"
-          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={handleConfirm}
+            aria-label={mode === 'edit' ? 'Enregistrer le nouveau nom' : 'Valider la catégorie'}
+            title={mode === 'edit' ? 'Renommer' : 'Ajouter'}
+            className="app-accent-btn flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg"
+          >
+            <Check className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setDraftName('');
+              setMode('idle');
+            }}
+            aria-label="Annuler"
+            title="Annuler"
+            className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className={`flex min-w-0 items-center gap-1.5 ${className}`}>
+    <div className={`flex w-full max-w-full min-w-0 items-center gap-1.5 ${className}`}>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-label={ariaLabel}
-        className={selectClassName}
+        className={`${selectClassName} w-0 min-w-0 max-w-full flex-1 truncate`}
       >
         {ensureOptionList.map((cat) => (
           <option key={cat} value={cat}>
@@ -154,7 +156,7 @@ export function CategorySelect({
         }}
         aria-label="Ajouter une catégorie"
         title="Nouvelle catégorie"
-        className="flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-accent)] transition hover:border-[var(--app-accent)] hover:bg-[var(--app-accent-soft)]"
+        className="flex h-10 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-accent)] transition hover:border-[var(--app-accent)] hover:bg-[var(--app-accent-soft)] sm:w-9"
       >
         <Plus className="h-4 w-4" />
       </button>
@@ -164,7 +166,7 @@ export function CategorySelect({
           onClick={handleStartEdit}
           aria-label="Modifier cette catégorie"
           title="Renommer cette catégorie"
-          className="flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-[var(--app-accent)] hover:text-[var(--app-accent)]"
+          className="flex h-10 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-[var(--app-accent)] hover:text-[var(--app-accent)] sm:w-9"
         >
           <Pencil className="h-3.5 w-3.5" />
         </button>
@@ -179,7 +181,7 @@ export function CategorySelect({
               ? 'Supprimer cette catégorie personnalisée'
               : 'Retirer cette catégorie de la liste'
           }
-          className="flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-rose-400 hover:text-rose-600"
+          className="flex h-10 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-rose-400 hover:text-rose-600 sm:w-9"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
@@ -190,7 +192,7 @@ export function CategorySelect({
           onClick={onRestoreDefaults}
           aria-label="Restaurer les catégories par défaut"
           title="Restaurer les catégories masquées"
-          className="flex h-10 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-[var(--app-gold)] hover:text-[var(--app-gold)]"
+          className="flex h-10 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] transition hover:border-[var(--app-gold)] hover:text-[var(--app-gold)] sm:w-9"
         >
           <RotateCcw className="h-3.5 w-3.5" />
         </button>

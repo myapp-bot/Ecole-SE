@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { DAILY_VERSES } from './constants';
+import { notifyLocalExtrasMutated } from './extrasEvents';
 
 export interface MotivationVerseItem {
   id: string;
@@ -58,6 +59,7 @@ export function saveMotivationBannerPrefs(next: MotivationBannerPrefs): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: next }));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore storage errors
   }

@@ -1,3 +1,5 @@
+import { notifyLocalExtrasMutated } from './extrasEvents';
+
 export type ArticleSourceType =
   | 'social'
   | 'web'
@@ -67,6 +69,7 @@ export function loadArticles(): ChristianArticle[] {
 export function saveArticles(list: ChristianArticle[]): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore storage quota errors
   }

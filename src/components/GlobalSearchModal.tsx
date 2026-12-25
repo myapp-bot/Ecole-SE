@@ -10,13 +10,22 @@ import {
   Heart,
   MessageCircle,
   Mic,
+  Newspaper,
+  Repeat,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { loadArticles, type ChristianArticle } from '../lib/articles';
 import { loadBibleStudies, type BibleStudyNotebook } from '../lib/bibleStudies';
+import {
+  loadGoalActionPlans,
+  loadHabits,
+  type GoalActionPlansMap,
+  type HabitItem,
+} from '../lib/goalExtras';
 import type { AppSection, JournalTab } from '../lib/types';
 
 interface GlobalSearchModalProps {
@@ -43,7 +52,9 @@ interface SearchHit {
     | 'sermon'
     | 'sermonNote'
     | 'meditation'
-    | 'affirmation';
+    | 'affirmation'
+    | 'habit'
+    | 'article';
 }
 
 export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchModalProps) {
@@ -64,10 +75,16 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
   const { language } = useLanguage();
   const [query, setQuery] = useState('');
   const [studies, setStudies] = useState<BibleStudyNotebook[]>([]);
+  const [habits, setHabits] = useState<HabitItem[]>([]);
+  const [articles, setArticles] = useState<ChristianArticle[]>([]);
+  const [goalPlans, setGoalPlans] = useState<GoalActionPlansMap>({});
 
   useEffect(() => {
     if (open) {
       setStudies(loadBibleStudies());
+      setHabits(loadHabits());
+      setArticles(loadArticles());
+      setGoalPlans(loadGoalActionPlans());
     }
   }, [open]);
 
@@ -98,13 +115,69 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         });
       }
     }
+    for (const h of habits) {
+      if (
+        !q ||
+        h.title.toLowerCase().includes(q) ||
+        h.category.toLowerCase().includes(q) ||
+        (h.notes || '').toLowerCase().includes(q) ||
+        (h.unit || '').toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: `hab-${h.id}`,
+          kind: mg ? 'Fahazarana' : 'Habitude',
+          title: h.title,
+          subtitle: [h.category, `${h.checkedDates.length}×`].filter(Boolean).join(' · '),
+          icon: 'habit',
+          action: () => onNavigate('habits'),
+        });
+      }
+    }
+    for (const art of articles) {
+      if (
+        !q ||
+        art.title.toLowerCase().includes(q) ||
+        (art.author || '').toLowerCase().includes(q) ||
+        (art.platform || '').toLowerCase().includes(q) ||
+        art.category.toLowerCase().includes(q) ||
+        (art.tags || '').toLowerCase().includes(q) ||
+        (art.scriptureRef || '').toLowerCase().includes(q) ||
+        art.content.toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: `art-${art.id}`,
+          kind: mg ? 'Lahatsoratra kristiana' : 'Article chrétien',
+          title: art.title,
+          subtitle: [art.author, art.platform, art.category].filter(Boolean).join(' · '),
+          icon: 'article',
+          action: () => onNavigate('articles'),
+        });
+      }
+    }
     for (const g of goals) {
-      if (!q || g.title.toLowerCase().includes(q) || (g.description || '').toLowerCase().includes(q)) {
+      const plan = goalPlans[g.id];
+      const planMatch =
+        plan &&
+        ((plan.why || '').toLowerCase().includes(q) ||
+          (plan.how || '').toLowerCase().includes(q) ||
+          (plan.obstacles || '').toLowerCase().includes(q) ||
+          (plan.accountability || '').toLowerCase().includes(q) ||
+          (plan.reward || '').toLowerCase().includes(q) ||
+          (plan.tasks || []).some((tk) => tk.title.toLowerCase().includes(q)));
+      if (
+        !q ||
+        g.title.toLowerCase().includes(q) ||
+        (g.description || '').toLowerCase().includes(q) ||
+        planMatch
+      ) {
         out.push({
           id: `g-${g.id}`,
           kind: mg ? 'Tanjona' : 'Objectif',
           title: g.title,
-          subtitle: g.description || `${g.currentValue}/${g.targetValue} ${g.unit || ''}`,
+          subtitle:
+            g.description ||
+            plan?.why ||
+            `${g.currentValue}/${g.targetValue} ${g.unit || ''}`,
           icon: 'goal',
           action: () => onNavigate('goals'),
         });
@@ -286,6 +359,9 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
   }, [
     query,
     studies,
+    habits,
+    articles,
+    goalPlans,
     goals,
     gratitude,
     dialogues,
@@ -331,6 +407,10 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         return <Sparkles className={cls} />;
       case 'affirmation':
         return <Flame className={cls} />;
+      case 'habit':
+        return <Repeat className={cls} />;
+      case 'article':
+        return <Newspaper className={cls} />;
     }
   };
 

@@ -1,5 +1,6 @@
 import { getCanonicalBook, resolveBookNumberByName } from './bible';
 import { todayIso } from './constants';
+import { notifyLocalExtrasMutated } from './extrasEvents';
 
 export interface PlanPassage {
   bookNumber: number;
@@ -367,6 +368,7 @@ export function loadReadingPlanProgress(): ReadingPlanProgress {
 export function saveReadingPlanProgress(next: ReadingPlanProgress): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore storage errors
   }

@@ -29,6 +29,7 @@ import {
   loadAudioBlob,
 } from '../lib/audio';
 import { useBackOverlay } from '../lib/backNavigation';
+import { EXTRAS_UPDATED_EVENT } from '../lib/extrasEvents';
 import type { Affirmation, AmbientSoundId } from '../lib/types';
 
 interface AffirmationPlaylistsPanelProps {
@@ -58,6 +59,12 @@ export function AffirmationPlaylistsPanel({
     loadAffirmationPlaylists()
   );
   const [editing, setEditing] = useState<AffirmationPlaylist | null>(null);
+
+  useEffect(() => {
+    const sync = () => setPlaylists(loadAffirmationPlaylists());
+    window.addEventListener(EXTRAS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(EXTRAS_UPDATED_EVENT, sync);
+  }, []);
 
   useBackOverlay('affirmation-playlist-edit', Boolean(editing), 75, () => setEditing(null));
 

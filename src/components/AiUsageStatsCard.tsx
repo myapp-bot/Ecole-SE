@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, RotateCcw } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import {
   clearAiUsageEntries,
   computeAiUsageSummary,
@@ -15,6 +16,7 @@ function formatUsd(amount: number): string {
 }
 
 export function AiUsageStatsCard() {
+  const { t, language } = useLanguage();
   const [entries, setEntries] = useState<AiUsageEntry[]>(() => loadAiUsageEntries());
 
   useEffect(() => {
@@ -22,6 +24,7 @@ export function AiUsageStatsCard() {
   }, []);
 
   const stats = useMemo(() => computeAiUsageSummary(entries), [entries]);
+  const locale = language === 'mg' ? 'mg-MG' : 'fr-FR';
 
   return (
     <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
@@ -30,10 +33,10 @@ export function AiUsageStatsCard() {
           <BarChart3 className="mt-1 h-5 w-5 shrink-0 text-[var(--app-accent)]" />
           <div>
             <h2 className="font-serif text-2xl text-[var(--app-ink)]">
-              Statistiques d’utilisation IA
+              {t.aiStats.title}
             </h2>
             <p className="text-xs text-[var(--app-ink-muted)]">
-              Suivi local de vos appels IA et estimation indicative du coût en Pay-as-you-go (Gemini Helium).
+              {t.aiStats.subtitle}
             </p>
           </div>
         </div>
@@ -44,21 +47,21 @@ export function AiUsageStatsCard() {
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] px-3 py-1.5 text-xs font-medium text-[var(--app-ink-muted)] hover:border-rose-400 hover:text-rose-600"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Réinitialiser
+            {t.aiStats.reset}
           </button>
         )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
-          <p className="text-[11px] text-[var(--app-ink-muted)]">Aujourd’hui</p>
+          <p className="text-[11px] text-[var(--app-ink-muted)]">{t.aiStats.today}</p>
           <p className="mt-0.5 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
             {stats.todayCalls}
           </p>
-          <p className="text-[10px] text-[var(--app-ink-muted)]">requête{stats.todayCalls > 1 ? 's' : ''}</p>
+          <p className="text-[10px] text-[var(--app-ink-muted)]">{t.aiStats.requests}</p>
         </div>
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
-          <p className="text-[11px] text-[var(--app-ink-muted)]">Ce mois-ci</p>
+          <p className="text-[11px] text-[var(--app-ink-muted)]">{t.aiStats.thisMonth}</p>
           <p className="mt-0.5 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
             {stats.monthCalls}
           </p>
@@ -67,21 +70,21 @@ export function AiUsageStatsCard() {
           </p>
         </div>
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
-          <p className="text-[11px] text-[var(--app-ink-muted)]">Tokens estimés</p>
+          <p className="text-[11px] text-[var(--app-ink-muted)]">{t.aiStats.tokensEstimated}</p>
           <p className="mt-0.5 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
             {Math.round((stats.totalInputTokens + stats.totalOutputTokens) / 1000)}k
           </p>
           <p className="text-[10px] text-[var(--app-ink-muted)] tabular-nums">
-            {stats.totalInputTokens.toLocaleString('fr-FR')} E · {stats.totalOutputTokens.toLocaleString('fr-FR')} S
+            {stats.totalInputTokens.toLocaleString(locale)} E · {stats.totalOutputTokens.toLocaleString(locale)} S
           </p>
         </div>
         <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
-          <p className="text-[11px] text-[var(--app-ink-muted)]">Total cumulé</p>
+          <p className="text-[11px] text-[var(--app-ink-muted)]">{t.aiStats.totalCumulative}</p>
           <p className="mt-0.5 font-serif text-2xl font-semibold tabular-nums text-[var(--app-ink)]">
             {formatUsd(stats.totalCost)}
           </p>
           <p className="text-[10px] text-[var(--app-ink-muted)] tabular-nums">
-            {stats.totalCalls} appel{stats.totalCalls > 1 ? 's' : ''}
+            {stats.totalCalls} {t.aiStats.calls}
             {stats.totalErrors > 0 ? ` · ${stats.totalErrors} err.` : ''}
           </p>
         </div>
@@ -90,7 +93,7 @@ export function AiUsageStatsCard() {
       {stats.features.length > 0 ? (
         <div className="space-y-1.5 border-t border-[var(--app-border)] pt-3">
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--app-ink-muted)]">
-            Répartition par fonction
+            {t.aiStats.breakdownByFeature}
           </p>
           <div className="space-y-1">
             {stats.features.map((f) => (
@@ -102,7 +105,7 @@ export function AiUsageStatsCard() {
                   {f.label}
                 </span>
                 <span className="shrink-0 tabular-nums text-[var(--app-ink-muted)]">
-                  {f.calls}× · {Math.round(f.tokens / 1000 * 10) / 10}k tok · {formatUsd(f.cost)}
+                  {f.calls}× · {Math.round((f.tokens / 1000) * 10) / 10}k tok · {formatUsd(f.cost)}
                 </span>
               </div>
             ))}
@@ -110,7 +113,7 @@ export function AiUsageStatsCard() {
         </div>
       ) : (
         <p className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-4 py-3 text-xs text-[var(--app-ink-muted)]">
-          Aucun appel IA enregistré sur cet appareil pour le moment. Les statistiques se rempliront automatiquement dès votre prochaine utilisation.
+          {t.aiStats.empty}
         </p>
       )}
     </section>

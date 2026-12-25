@@ -18,7 +18,6 @@ import {
   Mic,
   Newspaper,
   Palette,
-  Repeat,
   Search,
   Sparkles,
   Tag,
@@ -84,13 +83,13 @@ const QUICK_COMPARISONS: {
   },
   {
     title: 'Objectif, Habitude ou Pomodoro ?',
-    leftTitle: 'Objectif & Plan d’action',
+    leftTitle: 'Objectif & Plan de réussite',
     leftDesc:
-      'Pour atteindre un but précis avec son « Pourquoi », ses tâches prioritaires ordonnées, ses obstacles prévus, son soutien et ses ressources liées.',
+      'Pour atteindre un but précis avec son icône, son « Pourquoi », son « Comment », ses obstacles prévus, son soutien, sa récompense et ses ressources liées.',
     rightTitle: 'Habitude & Pomodoro',
     rightDesc:
-      'L’espace Habitudes sert à cocher vos routines chaque jour (optionnellement liées à un objectif) ; le Pomodoro lance des sessions concentrées avec musique ou ambiance de fond.',
-    section: 'goals',
+      'L’espace Habitudes suit vos routines avec icônes, unités personnalisables, statistiques détaillées (7/30 j) et Pomodoro avec musique ou ambiance de fond.',
+    section: 'habits',
   },
 ];
 
@@ -209,22 +208,18 @@ const GUIDE_ITEMS: GuideItem[] = [
   {
     id: 'objectifs-habitudes-pomodoro',
     group: 'vie',
-    title: 'Objectifs, Plan d’action & Pomodoro',
-    subtitle: 'Passer d’une vision claire à une exécution quotidienne',
-    icon: Timer,
+    title: 'Objectifs & Plan de réussite',
+    subtitle: 'Clarifier le pourquoi, le comment, les étapes et la récompense',
+    icon: Compass,
     targetSection: 'goals',
     steps: [
       {
-        heading: 'Construire un plan d’action détaillé',
-        body: 'Sur chaque objectif, ouvrez le Plan d’action pour clarifier votre « Pourquoi » profond, ordonner vos tâches (Essentiel, Important, Plus tard) avec échéances, anticiper les obstacles avec vos solutions et noter vos soutiens.',
+        heading: 'Personnaliser icône, unité et cible',
+        body: 'Choisissez une icône parmi la collection fournie, sélectionnez ou personnalisez votre unité de mesure (étapes, chapitres, heures…), et définissez votre cible et échéance.',
       },
       {
-        heading: 'Mettre en avant la prochaine action',
-        body: 'La tâche prioritaire suivante s’affiche en haut de la carte avec un bouton Focus pour lancer immédiatement une session dédiée.',
-      },
-      {
-        heading: 'Pomodoro avec musique ou ambiance de fond',
-        body: 'Dans l’onglet Pomodoro & Ambiance, lancez un minuteur (15/3, 25/5, 50/10 min ou durée libre) accompagné d’une ambiance hors ligne (pluie, forêt, vagues, pad) ou d’un fichier audio de votre appareil, avec réglage du volume.',
+        heading: 'Renseigner tout ce qu’il faut pour réussir',
+        body: 'Complétez le « Pourquoi » (motivation), le « Comment » (stratégie et rythme), les obstacles prévus avec solutions, votre soutien/redevabilité, la récompense finale et les étapes concrètes à cocher.',
       },
       {
         heading: 'Relier un objectif à toutes vos ressources',
@@ -235,22 +230,22 @@ const GUIDE_ITEMS: GuideItem[] = [
   {
     id: 'habitudes-quotidiennes',
     group: 'vie',
-    title: 'Habitudes quotidiennes',
-    subtitle: 'Un espace dédié pour entretenir vos routines et vos séries',
-    icon: Repeat,
+    title: 'Habitudes, Statistiques & Pomodoro',
+    subtitle: 'Suivre vos routines, analyser votre régularité et vous concentrer',
+    icon: Timer,
     targetSection: 'habits',
     steps: [
       {
-        heading: 'Suivre vos routines sur 7 jours',
-        body: 'Créez des habitudes avec fréquence et moment de la journée (matin, midi, soir…), puis cochez chaque jour accompli directement dans la grille hebdomadaire pour voir progresser votre série.',
+        heading: 'Icônes, unités modifiables & grille 7 jours',
+        body: 'Choisissez une icône pour chaque habitude, sélectionnez ou créez votre unité (fois, minutes, chapitres, pages…), puis cochez chaque jour accompli dans la grille hebdomadaire.',
       },
       {
-        heading: 'Relier une habitude à un objectif',
-        body: 'Vous pouvez associer une habitude à un objectif précis : la cocher aujourd’hui fait alors avancer automatiquement votre objectif lié.',
+        heading: 'Statistiques enrichies',
+        body: 'Consultez votre taux d’assiduité sur 7 et 30 jours, le graphique quotidien, votre record historique, la répartition par moment de la journée et le temps Focus cumulé.',
       },
       {
-        heading: 'Lancer une session concentrée',
-        body: 'Chaque habitude dispose aussi d’un raccourci Focus ouvrant le minuteur Pomodoro avec musique ou ambiance de fond.',
+        heading: 'Pomodoro avec musique ou ambiance de fond',
+        body: 'Dans l’onglet « Pomodoro & Ambiance », lancez un minuteur accompagné d’une ambiance hors ligne (pluie, forêt, vagues, pad) ou d’un fichier audio de votre appareil, avec validation automatique de l’habitude et de l’objectif lié.',
       },
     ],
   },

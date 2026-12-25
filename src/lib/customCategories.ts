@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { notifyLocalExtrasMutated } from './extrasEvents';
 
 export type CategorySectionKey =
   | 'declarations'
@@ -77,6 +78,7 @@ function writeStore(next: CustomCategoriesMap): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     window.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+    notifyLocalExtrasMutated();
   } catch {
     // Ignore storage quota / privacy mode errors
   }

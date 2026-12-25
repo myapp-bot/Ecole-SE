@@ -31,10 +31,12 @@ import {
   testConnection,
 } from '../lib/firebase';
 import {
+  applyLocalWorkspaceExtras,
   createDefaultLocalProfile,
   loadLocalBookAnalyses,
   loadLocalBookAnnotations,
   loadLocalMessages,
+  loadLocalWorkspaceExtras,
   loadLocalWorkspaceSnapshot,
   saveLocalBookAnalyses,
   saveLocalBookAnnotations,
@@ -42,6 +44,19 @@ import {
   saveLocalMessages,
   type LocalWorkspaceSnapshot,
 } from '../lib/localStore';
+import {
+  LOCAL_EXTRAS_MUTATED_EVENT,
+  notifyExtrasUpdated,
+  suppressExtraMutationEvents,
+} from '../lib/extrasEvents';
+import {
+  createCloudExtrasTracker,
+  pullExtrasFromCloud,
+  pushExtrasToCloud,
+} from '../lib/extrasSync';
+import { loadReadingPlanProgress, saveReadingPlanProgress } from '../lib/readingPlans';
+import { mergeReadingPlanProgress, pullReadingPlansFromCloud } from '../lib/readingPlanSync';
+import type { ParsedBackupData } from '../lib/exportData';
 import {
   activateCloudflareLicense,
   fetchCloudflareQuota,
@@ -274,6 +289,8 @@ interface WorkspaceContextValue {
   toggleAffirmationFavorite: (affirmation: Affirmation) => Promise<void>;
   removeAffirmation: (affirmationId: string) => Promise<void>;
 
+  restoreWorkspaceBackup: (backup: ParsedBackupData, mode: 'merge' | 'replace') => Promise<void>;
+
   buildAuthorizedAiContext: () => { contextText: string; sharedSources: string[] };
 }
 
@@ -354,6 +371,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
 
   const hydratedRef = useRef(false);
+  const cloudExtrasTrackerRef = useRef(createCloudExtrasTracker());
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -533,6 +551,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       const [
         gList, grList, dList, diList, pList, tList, bList, cList, biList, bnList, sList, snList, mList, aList,
+        cloudExtras, cloudReadingPlans,
       ] = await Promise.all([
         fetchCol<SpiritualGoal>('goals'),
         fetchCol<GratitudeEntry>('gratitude'),
@@ -548,6 +567,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         fetchCol<SermonNote>('sermonNotes'),
         fetchCol<MeditationSession>('meditations'),
         fetchCol<Affirmation>('affirmations'),
+        pullExtrasFromCloud(uid, cloudExtrasTrackerRef.current),
+        pullReadingPlansFromCloud(uid),
       ]);
 
       // Merge remote collections without wiping existing local-only data when remote is empty
@@ -575,6 +596,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setAffirmations((prev) =>
         sortByDateDesc(mergeById(prev, aList).map((a) => normalizeAffirmationForToday(a)))
       );
+
+      if (cloudExtras) {
+        applyLocalWorkspaceExtras(cloudExtras, 'merge');
+      }
+      if (cloudReadingPlans) {
+        const mergedProg = mergeReadingPlanProgress(loadReadingPlanProgress(), cloudReadingPlans);
+        suppressExtraMutationEvents(() => saveReadingPlanProgress(mergedProg));
+        notifyExtrasUpdated();
+      }
       saveLastSynced(new Date().toISOString());
     } catch (err) {
       console.warn('Cloud sync unavailable, keeping local workspace:', err);
@@ -594,6 +624,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, [syncMode, loadUserWorkspaceFromFirebase]);
 
+  useEffect(() => {
+    if (!useFirebaseRemote || !user) return;
+    let timer: number | null = null;
+    const handleExtrasMutated = () => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void pushExtrasToCloud(
+          user.uid,
+          loadLocalWorkspaceExtras(),
+          cloudExtrasTrackerRef.current
+        ).then(() => {
+          saveLastSynced(new Date().toISOString());
+        });
+      }, 700);
+    };
+    window.addEventListener(LOCAL_EXTRAS_MUTATED_EVENT, handleExtrasMutated);
+    return () => {
+      window.removeEventListener(LOCAL_EXTRAS_MUTATED_EVENT, handleExtrasMutated);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [useFirebaseRemote, user, saveLastSynced]);
+
   const applySnapshot = useCallback((snap: Partial<LocalWorkspaceSnapshot>) => {
     if (snap.profile) setProfile(snap.profile);
     if (Array.isArray(snap.goals)) setGoals(sortByDateDesc(snap.goals));
@@ -611,6 +663,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (Array.isArray(snap.meditations)) setMeditations(sortByDateDesc(snap.meditations));
     if (Array.isArray(snap.affirmations)) {
       setAffirmations(sortByDateDesc(snap.affirmations.map((a) => normalizeAffirmationForToday(a))));
+    }
+    if (snap.extras && typeof snap.extras === 'object') {
+      applyLocalWorkspaceExtras(snap.extras, 'replace');
     }
   }, []);
 
@@ -654,6 +709,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     sermonNotes,
     meditations,
     affirmations,
+    extras: loadLocalWorkspaceExtras(),
   }), [
     profile, goals, gratitude, dialogues, divineInstructions, prayers, testimonies,
     books, conversations, bibles, bibleNotes, sermons, sermonNotes, meditations, affirmations,
@@ -2333,6 +2389,59 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [profile, goals, gratitude, dialogues, divineInstructions, prayers, testimonies, books]);
 
+  const restoreWorkspaceBackup = useCallback(
+    async (backup: ParsedBackupData, mode: 'merge' | 'replace') => {
+      const mergeOrReplace = <T extends { id: string }>(
+        current: T[],
+        incoming: T[] | undefined
+      ): T[] => {
+        if (!incoming) return mode === 'replace' ? [] : current;
+        const normalized = incoming.map((item) => ({ ...item, ownerId }));
+        if (mode === 'replace') return sortByDateDesc(normalized as (T & { date?: string })[]);
+        const map = new Map<string, T>();
+        for (const item of current) map.set(item.id, item);
+        for (const item of normalized) map.set(item.id, item);
+        return sortByDateDesc(Array.from(map.values()) as (T & { date?: string })[]);
+      };
+
+      setGoals((prev) => mergeOrReplace(prev, backup.goals));
+      setGratitude((prev) => mergeOrReplace(prev, backup.gratitude));
+      setDialogues((prev) => mergeOrReplace(prev, backup.dialogues));
+      setDivineInstructions((prev) => mergeOrReplace(prev, backup.divineInstructions));
+      setPrayers((prev) => mergeOrReplace(prev, backup.prayers));
+      setTestimonies((prev) => mergeOrReplace(prev, backup.testimonies));
+      setBooks((prev) => mergeOrReplace(prev, backup.books));
+      setBibles((prev) => mergeOrReplace(prev, backup.bibles));
+      setBibleNotes((prev) => mergeOrReplace(prev, backup.bibleNotes));
+      setSermons((prev) => mergeOrReplace(prev, backup.sermons));
+      setSermonNotes((prev) => mergeOrReplace(prev, backup.sermonNotes));
+      setMeditations((prev) => mergeOrReplace(prev, backup.meditations));
+      setAffirmations((prev) =>
+        mergeOrReplace(prev, backup.affirmations).map((a) => normalizeAffirmationForToday(a))
+      );
+
+      if (backup.profile && typeof backup.profile.displayName === 'string') {
+        const cleanName = backup.profile.displayName.trim().slice(0, 120);
+        if (cleanName) {
+          setProfile((prev) => (prev ? { ...prev, displayName: cleanName } : prev));
+        }
+      }
+
+      applyLocalWorkspaceExtras(backup.extras, mode);
+
+      if (useFirebaseRemote && user) {
+        await pushExtrasToCloud(user.uid, loadLocalWorkspaceExtras(), cloudExtrasTrackerRef.current);
+      }
+
+      showToast(
+        mode === 'replace'
+          ? 'Sauvegarde restaurée (remplacement complet).'
+          : 'Sauvegarde fusionnée avec vos données existantes.'
+      );
+    },
+    [ownerId, useFirebaseRemote, user, showToast]
+  );
+
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       authReady,
@@ -2440,6 +2549,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       resetAffirmationToday,
       toggleAffirmationFavorite,
       removeAffirmation,
+      restoreWorkspaceBackup,
       buildAuthorizedAiContext,
     }),
     [
@@ -2466,7 +2576,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       removeSermon, saveSermonNote, updateSermonNoteAiSummary, removeSermonNote,
       saveMeditation, updateMeditationAiGuide, removeMeditation,
       saveAffirmation, incrementAffirmation, resetAffirmationToday, toggleAffirmationFavorite,
-      removeAffirmation, buildAuthorizedAiContext,
+      removeAffirmation, restoreWorkspaceBackup, buildAuthorizedAiContext,
     ]
   );
 

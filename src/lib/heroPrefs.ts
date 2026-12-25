@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { notifyLocalExtrasMutated } from './extrasEvents';
 
 export interface HeroBannerPrefs {
   showText: boolean;
@@ -54,6 +55,7 @@ export function saveHeroBannerPrefs(next: HeroBannerPrefs): void {
   try {
     localStorage.setItem(HERO_TEXT_PREFS_KEY, JSON.stringify(next));
     window.dispatchEvent(new Event(HERO_TEXT_EVENT));
+    notifyLocalExtrasMutated();
   } catch {
     // ignore storage errors
   }

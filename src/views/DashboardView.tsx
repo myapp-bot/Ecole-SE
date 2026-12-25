@@ -5,6 +5,7 @@ import {
   BookMarked,
   BookOpen,
   BookOpenCheck,
+  Check,
   Compass,
   Eye,
   EyeOff,
@@ -15,7 +16,9 @@ import {
   ImagePlus,
   MessageSquare,
   Mic,
+  Newspaper,
   Pencil,
+  Repeat,
   RotateCcw,
   Sparkles,
   X,
@@ -27,6 +30,7 @@ import {
   getDailyVerse,
   GOAL_CATEGORIES,
   PRAYER_STATUS_LABELS,
+  todayIso,
 } from '../lib/constants';
 import {
   compressImageFile,
@@ -36,6 +40,17 @@ import {
   saveVisualImage,
 } from '../lib/visualMedia';
 import { useHeroBannerPrefs } from '../lib/heroPrefs';
+import {
+  computeGoalHabitStreak,
+  loadGoalActionPlans,
+  loadHabits,
+  saveHabits,
+  type GoalActionPlansMap,
+  type HabitItem,
+} from '../lib/goalExtras';
+import { loadArticles } from '../lib/articles';
+import { EXTRAS_UPDATED_EVENT, LOCAL_EXTRAS_MUTATED_EVENT } from '../lib/extrasEvents';
+import { getGoalHabitIconComponent } from '../components/IconPicker';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import type { AppSection, GoalCategory, JournalTab } from '../lib/types';
@@ -58,6 +73,8 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
     sermonNotes,
     meditations,
     affirmations,
+    updateGoalProgress,
+    showToast,
   } = useWorkspace();
   const { language, t } = useLanguage();
   const verse = getDailyVerse();
@@ -66,6 +83,49 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
   const [editingHeroText, setEditingHeroText] = useState(false);
   const [heroTextPrefs, updateHeroTextPrefs, resetHeroTextPrefs] = useHeroBannerPrefs();
   const heroInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [habits, setHabits] = useState<HabitItem[]>(() => loadHabits());
+  const [articlesCount, setArticlesCount] = useState<number>(() => loadArticles().length);
+  const [goalActionPlans, setGoalActionPlans] = useState<GoalActionPlansMap>(() => loadGoalActionPlans());
+
+  useEffect(() => {
+    const syncExtras = () => {
+      setHabits(loadHabits());
+      setArticlesCount(loadArticles().length);
+      setGoalActionPlans(loadGoalActionPlans());
+    };
+    window.addEventListener(EXTRAS_UPDATED_EVENT, syncExtras);
+    window.addEventListener(LOCAL_EXTRAS_MUTATED_EVENT, syncExtras);
+    return () => {
+      window.removeEventListener(EXTRAS_UPDATED_EVENT, syncExtras);
+      window.removeEventListener(LOCAL_EXTRAS_MUTATED_EVENT, syncExtras);
+    };
+  }, []);
+
+  const today = todayIso();
+  const habitsDoneTodayCount = habits.filter((h) => h.checkedDates.includes(today)).length;
+
+  const toggleHabitToday = (habit: HabitItem) => {
+    const already = habit.checkedDates.includes(today);
+    const nextDates = already
+      ? habit.checkedDates.filter((d) => d !== today)
+      : [...habit.checkedDates, today];
+    const next = habits.map((item) =>
+      item.id === habit.id ? { ...item, checkedDates: nextDates } : item
+    );
+    setHabits(next);
+    saveHabits(next);
+
+    if (habit.linkedGoalId) {
+      const linkedGoal = goals.find((g) => g.id === habit.linkedGoalId);
+      if (linkedGoal) {
+        const delta = already ? -1 : 1;
+        const nextVal = Math.max(0, linkedGoal.currentValue + delta);
+        void updateGoalProgress(linkedGoal, nextVal);
+      }
+    }
+    showToast(already ? `« ${habit.title} » décochée.` : `« ${habit.title} » validée pour aujourd’hui.`);
+  };
 
   useEffect(() => {
     let active = true;
@@ -613,13 +673,128 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               {t.dashboard.shortcutAssistantDesc}
             </p>
           </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('habits')}
+            className="group cursor-pointer rounded-xl border border-[#E4DFD6] bg-white p-5 text-left transition-colors hover:border-[#1E3A5F] dark:border-[#2A2F38] dark:bg-[#191C21] dark:hover:border-[#7EA6D8]"
+          >
+            <Repeat className="mb-3 h-4 w-4 text-[#8B6D3B] dark:text-[#C4A56E]" />
+            <p className="flex items-center justify-between text-sm font-medium text-[#1C1917] dark:text-[#F2EFEA]">
+              <span>{t.dashboard.shortcutHabits}</span>
+              <ArrowRight className="h-3.5 w-3.5 opacity-40 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
+            </p>
+            <p className="mt-1 text-xs tabular-nums text-[#57534E] dark:text-[#A6A29A]">
+              {habits.length} {t.dashboard.shortcutHabitsDesc}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('articles')}
+            className="group cursor-pointer rounded-xl border border-[#E4DFD6] bg-white p-5 text-left transition-colors hover:border-[#1E3A5F] dark:border-[#2A2F38] dark:bg-[#191C21] dark:hover:border-[#7EA6D8]"
+          >
+            <Newspaper className="mb-3 h-4 w-4 text-[#8B6D3B] dark:text-[#C4A56E]" />
+            <p className="flex items-center justify-between text-sm font-medium text-[#1C1917] dark:text-[#F2EFEA]">
+              <span>{t.dashboard.shortcutArticles}</span>
+              <ArrowRight className="h-3.5 w-3.5 opacity-40 transition-all group-hover:translate-x-0.5 group-hover:opacity-100" />
+            </p>
+            <p className="mt-1 text-xs tabular-nums text-[#57534E] dark:text-[#A6A29A]">
+              {articlesCount} {t.dashboard.shortcutArticlesDesc}
+            </p>
+          </button>
         </div>
       </section>
 
       {/* Main 2-column summary grid */}
       <div className="grid items-start gap-8 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          {/* Today's Habits Quick Check-in Widget */}
+          <section className="rounded-xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
+                  {t.dashboard.habitsTodayTitle}
+                </h2>
+                {habits.length > 0 && (
+                  <p className="mt-0.5 text-xs tabular-nums text-[#57534E] dark:text-[#A6A29A]">
+                    {habitsDoneTodayCount}/{habits.length} {t.dashboard.habitsCompletedRatio}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('habits')}
+                className="shrink-0 cursor-pointer whitespace-nowrap text-xs font-medium text-[#1E3A5F] hover:underline dark:text-[#7EA6D8]"
+              >
+                {t.dashboard.viewAll}
+              </button>
+            </div>
+
+            {habits.length === 0 ? (
+              <div className="py-6 text-center">
+                <Repeat className="mx-auto mb-2.5 h-5 w-5 text-[#8B6D3B] opacity-80 dark:text-[#C4A56E]" />
+                <p className="mb-3 text-sm text-[#57534E] dark:text-[#A6A29A]">
+                  {t.dashboard.noHabitsToday}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('habits')}
+                  className="cursor-pointer rounded-lg border border-[#E4DFD6] px-4 py-2 text-xs font-medium text-[#1C1917] transition-colors hover:border-[#1E3A5F] dark:border-[#2A2F38] dark:text-[#F2EFEA] dark:hover:border-[#7EA6D8]"
+                >
+                  {t.dashboard.createHabit}
+                </button>
+              </div>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {habits.slice(0, 6).map((h) => {
+                  const done = h.checkedDates.includes(today);
+                  const hStreak = computeGoalHabitStreak(h.checkedDates);
+                  const HabitIcon = getGoalHabitIconComponent(h.icon || 'Flame');
+                  return (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => toggleHabitToday(h)}
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                        done
+                          ? 'border-emerald-500/45 bg-emerald-50/70 dark:border-emerald-500/35 dark:bg-emerald-950/25'
+                          : 'border-[#E4DFD6] bg-[var(--app-bg)]/50 hover:border-[#1E3A5F] dark:border-[#2A2F38] dark:hover:border-[#7EA6D8]'
+                      }`}
+                    >
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${
+                          done
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-[#D7D0C4] bg-white text-[#8B6D3B] dark:border-[#343B46] dark:bg-[#191C21] dark:text-[#C4A56E]'
+                        }`}
+                      >
+                        {done ? <Check className="h-4 w-4" /> : <HabitIcon className="h-4 w-4" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`truncate text-sm font-medium ${
+                            done
+                              ? 'text-emerald-900 dark:text-emerald-200'
+                              : 'text-[#1C1917] dark:text-[#F2EFEA]'
+                          }`}
+                        >
+                          {h.title}
+                        </p>
+                        <p className="truncate text-[11px] text-[#57534E] dark:text-[#A6A29A]">
+                          {done ? t.dashboard.habitDoneToday : h.category}
+                          {hStreak > 0 ? ` · ${hStreak} ${t.dashboard.habitStreakDays}` : ''}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
         {/* Active Goals */}
-        <section className="rounded-xl border border-[#E4DFD6] bg-white p-6 lg:col-span-2 dark:border-[#2A2F38] dark:bg-[#191C21]">
+        <section className="rounded-xl border border-[#E4DFD6] bg-white p-6 dark:border-[#2A2F38] dark:bg-[#191C21]">
           <div className="mb-5 flex items-center justify-between gap-4">
             <h2 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
               {t.dashboard.goalsProgress}
@@ -651,17 +826,21 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
             <div className="divide-y divide-[#ECE7DF] dark:divide-[#262B33]">
               {activeGoals.slice(0, 4).map((goal) => {
                 const pct = Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100));
+                const GoalIcon = getGoalHabitIconComponent(goalActionPlans[goal.id]?.icon || 'Target');
                 return (
                   <div key={goal.id} className="py-4 first:pt-0 last:pb-0">
                     <div className="mb-1.5 flex items-baseline justify-between gap-4">
-                      <div>
-                        <p className="text-sm font-medium text-[#1C1917] dark:text-[#F2EFEA]">
-                          {goal.title}
-                        </p>
-                        <p className="mt-0.5 text-xs text-[#57534E] dark:text-[#A6A29A]">
-                          {GOAL_CATEGORIES[goal.category as GoalCategory] || goal.category}
-                          {goal.deadline ? ` · ${t.dashboard.dueLabel} ${formatFrenchDate(goal.deadline)}` : ''}
-                        </p>
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <GoalIcon className="mt-0.5 h-4 w-4 shrink-0 text-[#8B6D3B] dark:text-[#C4A56E]" />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-[#1C1917] dark:text-[#F2EFEA]">
+                            {goal.title}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[#57534E] dark:text-[#A6A29A]">
+                            {GOAL_CATEGORIES[goal.category as GoalCategory] || goal.category}
+                            {goal.deadline ? ` · ${t.dashboard.dueLabel} ${formatFrenchDate(goal.deadline)}` : ''}
+                          </p>
+                        </div>
                       </div>
                       <span className="shrink-0 text-xs font-medium tabular-nums text-[#57534E] dark:text-[#A6A29A]">
                         {goal.currentValue}/{goal.targetValue} {goal.unit || ''} ({pct}%)
@@ -679,6 +858,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
             </div>
           )}
         </section>
+        </div>
 
         {/* Right column: Continue reading + Reminders + Recent prayers */}
         <div className="space-y-6">
