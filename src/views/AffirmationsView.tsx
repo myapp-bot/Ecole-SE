@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useBackOverlay } from '../lib/backNavigation';
 import { AFFIRMATION_CATEGORIES, formatDuration, todayIso } from '../lib/constants';
 import {
   AmbientSoundEngine,
@@ -138,8 +139,12 @@ export function AffirmationsView({
   const {
     categories: declarationCategories,
     customCategories: customDeclarationCategories,
+    hiddenDefaults: hiddenDeclarationCategories,
+    labelOverrides: declarationCategoryOverrides,
     addCategory: addDeclarationCategory,
+    renameCategory: renameDeclarationCategory,
     removeCategory: removeDeclarationCategory,
+    restoreDefaults: restoreDeclarationCategories,
   } = useSectionCategories('declarations', AFFIRMATION_CATEGORIES);
 
   const [mainTab, setMainTab] = useState<'declarations' | 'playlists'>('declarations');
@@ -198,6 +203,10 @@ export function AffirmationsView({
     () => (visualId ? affirmations.find((a) => a.id === visualId) || null : null),
     [visualId, affirmations]
   );
+
+  useBackOverlay('affirmations-picker', pickerOpen, 85, () => setPickerOpen(false));
+  useBackOverlay('affirmations-modal', modalOpen, 70, () => setModalOpen(false));
+  useBackOverlay('affirmations-visual', Boolean(visualItem), 90, () => setVisualId(null));
 
   // Detect which affirmations have offline voice recordings
   useEffect(() => {
@@ -875,7 +884,7 @@ export function AffirmationsView({
                       {prayer && (
                         <button
                           type="button"
-                          onClick={() => onNavigateSection('journals')}
+                          onClick={() => onNavigateSection('prayers')}
                           className="truncate underline decoration-dotted underline-offset-2 hover:text-[var(--app-accent)]"
                         >
                           Prière : {prayer.title}
@@ -1015,7 +1024,11 @@ export function AffirmationsView({
                   categories={declarationCategories}
                   customCategories={customDeclarationCategories}
                   onAddCategory={addDeclarationCategory}
+                  onRenameCategory={renameDeclarationCategory}
                   onRemoveCustomCategory={removeDeclarationCategory}
+                  onRestoreDefaults={restoreDeclarationCategories}
+                  hasHiddenDefaults={hiddenDeclarationCategories.length > 0}
+                  labelOverrides={declarationCategoryOverrides}
                   selectClassName="min-h-[42px] min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-sm text-[var(--app-ink)]"
                 />
               </div>
@@ -1474,8 +1487,8 @@ export function AffirmationsView({
         title="Choisir un verset pour cette déclaration"
         onSelect={(handoff) => {
           setScriptureRef(handoff.reference);
-          setScriptureText(handoff.text);
-          if (!statement.trim()) setStatement(handoff.text);
+          setScriptureText(handoff.insertMode === 'ref_only' ? '' : handoff.text);
+          if (!statement.trim() && handoff.text.trim()) setStatement(handoff.text);
           if (!title.trim()) setTitle(`Déclaration · ${handoff.reference}`);
         }}
       />

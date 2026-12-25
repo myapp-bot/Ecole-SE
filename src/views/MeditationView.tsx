@@ -16,11 +16,13 @@ import {
   Volume2,
 } from 'lucide-react';
 import { AbLoopBar } from '../components/AbLoopBar';
+import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { TypographyPopoverButton } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
 import { VisualImageControl } from '../components/VisualImageControl';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { useBackOverlay } from '../lib/backNavigation';
 import {
   deleteVisualImage,
   loadVisualImage,
@@ -111,6 +113,8 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
   const [saving, setSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
+
+  useBackOverlay('meditation-verse-picker', versePickerOpen, 80, () => setVersePickerOpen(false));
 
   // Ambient sound engine
   const engineRef = useRef<AmbientSoundEngine | null>(null);
@@ -1150,7 +1154,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
               </button>
             </div>
             {draft.aiGuide && (
-              <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
+              <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--app-gold)]">
                     Guide de méditation
@@ -1158,6 +1162,13 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                   <TypographyPopoverButton compact />
                 </div>
                 <MarkdownText text={draft.aiGuide} />
+                <AiContentActions
+                  compact
+                  title={draft.title.trim() || draft.scriptureRef || 'Guide de méditation IA'}
+                  sourceLabel="Méditation IA"
+                  content={draft.aiGuide}
+                  excludeTargets={['meditation']}
+                />
               </div>
             )}
           </div>
@@ -1171,7 +1182,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
           setDraft((prev) => ({
             ...prev,
             scriptureRef: h.reference,
-            scriptureText: h.text,
+            scriptureText: h.insertMode === 'ref_only' ? '' : h.text,
             title: prev.title.trim() ? prev.title : `Méditation · ${h.reference}`,
           }))
         }

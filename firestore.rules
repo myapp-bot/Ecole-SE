@@ -56,6 +56,7 @@ service cloud.firestore {
           'reminderGratitudeEnabled', 'reminderGratitudeTime',
           'aiAccessGoals', 'aiAccessGratitude', 'aiAccessDialogues',
           'aiAccessPrayers', 'aiAccessTestimonies', 'aiAccessBooks',
+          'aiAccessDivineInstructions',
           'createdAt', 'updatedAt'
         ])
         && data.uid == request.auth.uid
@@ -78,6 +79,7 @@ service cloud.firestore {
         && optBool(data, 'aiAccessPrayers')
         && optBool(data, 'aiAccessTestimonies')
         && optBool(data, 'aiAccessBooks')
+        && optBool(data, 'aiAccessDivineInstructions')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -145,6 +147,27 @@ service cloud.firestore {
         && optStr(data, 'actions', 3000)
         && optStr(data, 'deeperQuestions', 3000)
         && optStr(data, 'aiReflection', 6000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDivineInstruction(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'date', 'source', 'status', 'instruction', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'date', 'source', 'status',
+          'instruction', 'scriptureRef', 'confirmation', 'obedienceSteps',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.source in ['prayer', 'word', 'dream_vision', 'counsel', 'circumstance', 'other']
+        && data.status in ['discern', 'applying', 'fulfilled', 'archived']
+        && data.instruction is string && data.instruction.size() >= 1 && data.instruction.size() <= 6000
+        && optStr(data, 'scriptureRef', 160)
+        && optStr(data, 'confirmation', 3000)
+        && optStr(data, 'obedienceSteps', 3000)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -361,6 +384,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'ownerId', 'title', 'speaker', 'church', 'series', 'category',
           'date', 'scriptureRef', 'tags', 'notes', 'personalWord', 'aiSummary',
+          'noteType', 'centralIdea', 'introduction', 'structuredPoints',
+          'illustrations', 'applications', 'conclusion',
           'hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType',
           'markers', 'createdAt', 'updatedAt'
         ])
@@ -377,6 +402,13 @@ service cloud.firestore {
         && optStr(data, 'notes', 16000)
         && optStr(data, 'personalWord', 6000)
         && optStr(data, 'aiSummary', 6000)
+        && (!('noteType' in data) || data.noteType in ['classic', 'structured'])
+        && optStr(data, 'centralIdea', 1000)
+        && optStr(data, 'introduction', 6000)
+        && optStr(data, 'structuredPoints', 16000)
+        && optStr(data, 'illustrations', 6000)
+        && optStr(data, 'applications', 6000)
+        && optStr(data, 'conclusion', 4000)
         && data.hasAudio is bool
         && (data.audioDurationSec is int || data.audioDurationSec is float) && data.audioDurationSec >= 0 && data.audioDurationSec <= 43200
         && (data.audioSizeBytes is int || data.audioSizeBytes is float) && data.audioSizeBytes >= 0 && data.audioSizeBytes <= 524288000
@@ -536,6 +568,7 @@ service cloud.firestore {
           'reminderGratitudeEnabled', 'reminderGratitudeTime',
           'aiAccessGoals', 'aiAccessGratitude', 'aiAccessDialogues',
           'aiAccessPrayers', 'aiAccessTestimonies', 'aiAccessBooks',
+          'aiAccessDivineInstructions',
           'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isOwner(userId);
@@ -612,6 +645,28 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(dialogueId) && isOwner(userId);
       }
 
+      // Personal Divine Instructions Journal
+      match /divineInstructions/{instructionId} {
+        allow get: if isValidId(userId) && isValidId(instructionId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(instructionId)
+          && isOwner(userId)
+          && isValidDivineInstruction(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidDivineInstruction(incoming(), userId)
+          && isValidId(userId) && isValidId(instructionId)
+          && isOwner(userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'date', 'source', 'status', 'instruction',
+            'scriptureRef', 'confirmation', 'obedienceSteps', 'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(instructionId) && isOwner(userId);
+      }
+
       // Prayer Journal
       match /prayers/{prayerId} {
         allow get: if isValidId(userId) && isValidId(prayerId) && isOwner(userId);
@@ -633,7 +688,7 @@ service cloud.firestore {
             // Edit prayer request details (while not locked as answered, or reopening explicitly)
             (existing().status != 'answered' && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'category', 'description', 'priority', 'status',
-              'reminderDate', 'answeredDate', 'testimonyId', 'updatedAt'
+              'reminderDate', 'answeredDate', 'testimonyId', 'linkedGoalId', 'updatedAt'
             ]))
           );
         allow delete: if isValidId(userId) && isValidId(prayerId) && isOwner(userId);
@@ -818,7 +873,7 @@ service cloud.firestore {
               'title', 'status', 'date', 'location', 'series', 'audience',
               'targetMinutes', 'scriptureRef', 'scriptureText', 'centralIdea',
               'introduction', 'development', 'illustrations', 'applications',
-              'conclusion', 'pulpitNotes', 'aiSuggestions', 'updatedAt'
+              'conclusion', 'pulpitNotes', 'aiSuggestions', 'structuredPoints', 'updatedAt'
             ]))
           );
         allow delete: if isValidId(userId) && isValidId(sermonId) && isOwner(userId);
@@ -844,7 +899,9 @@ service cloud.firestore {
             (incoming().diff(existing()).affectedKeys().hasOnly(['hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType', 'markers', 'updatedAt'])) ||
             (incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'speaker', 'church', 'series', 'category', 'date',
-              'scriptureRef', 'tags', 'notes', 'aiSummary',
+              'scriptureRef', 'tags', 'notes', 'personalWord', 'aiSummary',
+              'noteType', 'centralIdea', 'introduction', 'structuredPoints',
+              'illustrations', 'applications', 'conclusion',
               'hasAudio', 'audioDurationSec', 'audioSizeBytes', 'audioMimeType',
               'markers', 'updatedAt'
             ]))

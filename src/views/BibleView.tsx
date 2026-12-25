@@ -7,14 +7,18 @@ import {
   BookA,
   Bookmark,
   BookOpen,
+  BookOpenCheck,
   Check,
   ChevronLeft,
   Columns2,
+  Compass,
   Copy,
+  Eraser,
   ExternalLink,
   Feather,
   FileJson,
   Flame,
+  Headphones,
   Highlighter,
   Italic,
   Link2,
@@ -36,6 +40,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AiContentActions } from '../components/AiContentActions';
 import { BibleAudioBar } from '../components/BibleAudioBar';
 import { BibleStudySheet } from '../components/BibleStudySheet';
 import { MySwordModulesPanel } from '../components/MySwordModulesPanel';
@@ -43,6 +48,7 @@ import { MySwordNavModal } from '../components/MySwordNavModal';
 import { StrongDetailModal } from '../components/StrongDetailModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { dispatchContentHandoff } from '../lib/handoff';
 import {
   findOfflineThemeCrossRefs,
   findOfflineVerseCrossRefs,
@@ -52,9 +58,25 @@ import {
   BIBLE_DOWNLOAD_FOLDER_URL,
   BUNDLED_EASTON_ID,
   BUNDLED_EASTON_URL,
+  extractDataImageSrcs,
+  hasImageMarkup,
   importMySwordFromUrl,
   listMySwordModules,
+  loadMySwordEntries,
+  lookupCommentsForChapter,
+  mySwordBookToCanonical,
+  sanitizeMySwordHtml,
+  stripHtmlToPlainText,
+  stripImagesFromHtml,
+  type MySwordCommentEntry,
+  type MySwordModuleMeta,
 } from '../lib/mysword';
+import { registerBackListener, useBackOverlay } from '../lib/backNavigation';
+import {
+  FileText,
+  Image as ImageIcon,
+  MessageSquareText,
+} from 'lucide-react';
 import { apiUrl } from '../lib/api';
 import {
   BUNDLED_BIBLE_URLS,
@@ -108,6 +130,8 @@ interface BibleViewProps {
   onSendToAffirmations?: (handoff: VerseHandoff) => void;
   initialJump?: BibleJumpTarget | null;
   onConsumeInitialJump?: () => void;
+  returnTarget?: { label: string } | null;
+  onReturnToNote?: () => void;
   onBack?: () => void;
   registerBackHandler?: (handler: (() => boolean) | null) => void;
 }
@@ -360,6 +384,8 @@ export function BibleView({
   onSendToAffirmations,
   initialJump,
   onConsumeInitialJump,
+  returnTarget,
+  onReturnToNote,
   onBack,
   registerBackHandler,
 }: BibleViewProps) {
@@ -428,11 +454,73 @@ export function BibleView({
   const [noteTags, setNoteTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState('');
 
-  // Multi-verse selection & local verse formatting
+  // Multi-verse selection, vertical action menu & local verse formatting
   const [rangeMode, setRangeMode] = useState(false);
   const [formatOpen, setFormatOpen] = useState(false);
+  const [verseMenuOpen, setVerseMenuOpen] = useState(false);
+  const [highlightPickerOpen, setHighlightPickerOpen] = useState(false);
+  const [extendedModalOpen, setExtendedModalOpen] = useState(false);
+  const [extendedStart, setExtendedStart] = useState(1);
+  const [extendedEnd, setExtendedEnd] = useState(1);
+  const [extendedShowAllChapter, setExtendedShowAllChapter] = useState(false);
+  const [extendedCopySettingsOpen, setExtendedCopySettingsOpen] = useState(false);
+  const [copySettings, setCopySettings] = useState<{
+    includeRefHeader: boolean;
+    includeVerseNumbers: boolean;
+    includeNotesAndXrefs: boolean;
+    oneVersePerLine: boolean;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem('ese_bible_copy_settings_v1');
+      if (raw) {
+        return {
+          includeRefHeader: true,
+          includeVerseNumbers: true,
+          includeNotesAndXrefs: false,
+          oneVersePerLine: true,
+          ...JSON.parse(raw),
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return {
+      includeRefHeader: true,
+      includeVerseNumbers: true,
+      includeNotesAndXrefs: false,
+      oneVersePerLine: true,
+    };
+  });
   const [verseFormats, setVerseFormats] = useState<Record<string, VerseFormat>>(() =>
     loadVerseFormats()
+  );
+
+  // Display preferences for inline MySword pictures and xref/commentary links
+  const [showPictures, setShowPictures] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('ese_bible_show_pictures');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [showXrefs, setShowXrefs] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('ese_bible_show_xrefs');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  // Loaded commentary/picture modules for inline chapter display
+  const [cmtModulesMeta, setCmtModulesMeta] = useState<MySwordModuleMeta[]>([]);
+  const cmtEntriesCacheRef = useRef<Map<string, MySwordCommentEntry[]>>(new Map());
+  const [chapterPicturesMap, setChapterPicturesMap] = useState<Map<number, { src: string; moduleTitle: string }[]>>(new Map());
+  const [chapterCommentsMap, setChapterCommentsMap] = useState<Map<number, { moduleTitle: string; entry: MySwordCommentEntry }[]>>(new Map());
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; caption: string } | null>(null);
+  const [xrefModalState, setXrefModalState] = useState<{ verse: number; mode: 'xref' | 'cmt' } | null>(
+    null
   );
 
   // Offline French Audio Reader
@@ -487,10 +575,48 @@ export function BibleView({
     }
   }, [fontSize]);
 
-  // Register Android hardware back button handler inside BibleView
+  // Register Android hardware back button overlays & sub-tabs inside BibleView
+  useBackOverlay('bible-lightbox', Boolean(lightboxImage), 95, () => setLightboxImage(null));
+  useBackOverlay('bible-xref-modal', xrefModalState !== null, 90, () => setXrefModalState(null));
+  useBackOverlay('bible-extended-modal', extendedModalOpen, 88, () => setExtendedModalOpen(false));
+  useBackOverlay('bible-note-modal', noteModalOpen, 85, () => setNoteModalOpen(false));
+  useBackOverlay('bible-strong-modal', Boolean(activeStrongRef), 80, () => setActiveStrongRef(null));
+  useBackOverlay('bible-nav-modal', navOpen, 75, () => setNavOpen(false));
+  useBackOverlay('bible-verse-menu', verseMenuOpen, 70, () => setVerseMenuOpen(false));
+  useBackOverlay('bible-audio-bar', audioOpen, 60, () => setAudioOpen(false));
+  useBackOverlay('bible-subtab', tab !== 'read', 45, () => setTab('read'));
+
+  useEffect(() => {
+    if (selStart === null) return;
+    return registerBackListener('bible-selection', 35, () => {
+      setSelStart(null);
+      setSelEnd(null);
+      setRangeMode(false);
+      setFormatOpen(false);
+      setHighlightPickerOpen(false);
+      return true;
+    });
+  }, [selStart]);
+
   useEffect(() => {
     if (!registerBackHandler) return;
     registerBackHandler(() => {
+      if (lightboxImage) {
+        setLightboxImage(null);
+        return true;
+      }
+      if (xrefModalState !== null) {
+        setXrefModalState(null);
+        return true;
+      }
+      if (extendedModalOpen) {
+        setExtendedModalOpen(false);
+        return true;
+      }
+      if (verseMenuOpen) {
+        setVerseMenuOpen(false);
+        return true;
+      }
       if (navOpen) {
         setNavOpen(false);
         return true;
@@ -526,6 +652,10 @@ export function BibleView({
     return () => registerBackHandler(null);
   }, [
     registerBackHandler,
+    lightboxImage,
+    xrefModalState,
+    extendedModalOpen,
+    verseMenuOpen,
     navOpen,
     noteModalOpen,
     activeStrongRef,
@@ -535,6 +665,31 @@ export function BibleView({
     selStart,
   ]);
 
+  // Persist inline display preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem('ese_bible_show_pictures', showPictures ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showPictures]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ese_bible_show_xrefs', showXrefs ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [showXrefs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ese_bible_copy_settings_v1', JSON.stringify(copySettings));
+    } catch {
+      // ignore
+    }
+  }, [copySettings]);
+
   // Load Strong's lexicon on mount if previously imported
   useEffect(() => {
     if (!strongsMeta) return;
@@ -542,19 +697,91 @@ export function BibleView({
     loadAllStrongsEntries().then(setStrongsEntries).catch(() => {});
   }, [strongsMeta]);
 
-  // Check whether the bundled Easton's dictionary is already installed
+  // Check whether bundled Easton's dict is installed & track commentary modules
   useEffect(() => {
     listMySwordModules()
-      .then((list) =>
+      .then((list) => {
         setHasBundledEaston(
           list.some(
             (m) =>
               m.id === BUNDLED_EASTON_ID || m.abbreviation.toLowerCase() === 'easton'
           )
-        )
-      )
+        );
+        const cmts = list.filter((m) => m.kind === 'commentary');
+        setCmtModulesMeta(cmts);
+        // Drop deleted module caches
+        const liveIds = new Set(cmts.map((c) => c.id));
+        for (const cachedId of Array.from(cmtEntriesCacheRef.current.keys())) {
+          if (!liveIds.has(cachedId)) cmtEntriesCacheRef.current.delete(cachedId);
+        }
+      })
       .catch(() => {});
   }, [modulesRefreshKey]);
+
+  // Populate inline verse pictures & text commentaries for current chapter
+  useEffect(() => {
+    if (cmtModulesMeta.length === 0) {
+      setChapterPicturesMap(new Map());
+      setChapterCommentsMap(new Map());
+      return;
+    }
+    let cancelled = false;
+    const targetBook = bookNumber;
+
+    (async () => {
+      const picMap = new Map<number, { src: string; moduleTitle: string }[]>();
+      const cmtMap = new Map<number, { moduleTitle: string; entry: MySwordCommentEntry }[]>();
+
+      for (const meta of cmtModulesMeta) {
+        let entries = cmtEntriesCacheRef.current.get(meta.id);
+        if (!entries) {
+          const loaded = await loadMySwordEntries<MySwordCommentEntry[]>(meta.id);
+          if (!loaded) continue;
+          entries = loaded;
+          cmtEntriesCacheRef.current.set(meta.id, entries);
+        }
+        if (cancelled) return;
+        const chEntries = lookupCommentsForChapter(entries, targetBook, chapter);
+        for (const entry of chEntries) {
+          const vStart = Math.max(1, entry.fromVerse || 1);
+          const vEnd = Math.max(vStart, entry.toVerse || vStart);
+          if (hasImageMarkup(entry.data)) {
+            const srcs = extractDataImageSrcs(entry.data, 6);
+            if (srcs.length > 0) {
+              const list = picMap.get(vStart) || [];
+              for (const src of srcs) {
+                if (!list.some((x) => x.src === src)) {
+                  list.push({ src, moduleTitle: meta.title });
+                }
+              }
+              picMap.set(vStart, list);
+            }
+          }
+          const textOnly = stripHtmlToPlainText(stripImagesFromHtml(entry.data))
+            .replace(/\u00a0/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (textOnly.length > 0) {
+            const cappedEnd = Math.min(vEnd, vStart + 12);
+            for (let v = vStart; v <= cappedEnd; v++) {
+              const list = cmtMap.get(v) || [];
+              list.push({ moduleTitle: meta.title, entry });
+              cmtMap.set(v, list);
+            }
+          }
+        }
+      }
+
+      if (!cancelled) {
+        setChapterPicturesMap(picMap);
+        setChapterCommentsMap(cmtMap);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cmtModulesMeta, bookNumber, chapter]);
 
   // Pick initial Bible automatically
   useEffect(() => {
@@ -942,12 +1169,15 @@ export function BibleView({
     setSelEnd(null);
     setRangeMode(false);
     setFormatOpen(false);
+    setHighlightPickerOpen(false);
+    setVerseMenuOpen(false);
   };
 
   const handleVerseClick = (vNum: number, shiftKey: boolean) => {
     if (selStart === null) {
       setSelStart(vNum);
       setSelEnd(vNum);
+      setVerseMenuOpen(true);
       return;
     }
     if (shiftKey || rangeMode) {
@@ -955,10 +1185,15 @@ export function BibleView({
       return;
     }
     if (selStart === vNum && selEnd === vNum) {
-      clearSelection();
+      if (verseMenuOpen) {
+        clearSelection();
+      } else {
+        setVerseMenuOpen(true);
+      }
     } else {
       setSelStart(vNum);
       setSelEnd(vNum);
+      setVerseMenuOpen(true);
     }
   };
 
@@ -1037,6 +1272,98 @@ export function BibleView({
     return { refLabel, text, list };
   }, [selectionRange, activeBook, chapterVerses, chapter]);
 
+  const openExtendedRangeModal = () => {
+    const start = selectionRange?.start ?? selStart ?? chapterVerses[0]?.verse ?? 1;
+    const end = selectionRange?.end ?? selEnd ?? start;
+    setExtendedStart(Math.min(start, end));
+    setExtendedEnd(Math.max(start, end));
+    setExtendedShowAllChapter(false);
+    setExtendedCopySettingsOpen(false);
+    setExtendedModalOpen(true);
+  };
+
+  const handleCopyExtendedRange = async (start: number, end: number) => {
+    if (!activeBible || !activeBook) return;
+    const lo = Math.min(start, end);
+    const hi = Math.max(start, end);
+    const list = chapterVerses.filter((v) => v.verse >= lo && v.verse <= hi);
+    if (list.length === 0) return;
+    const refLabel = formatVerseRangeRef(activeBook.longName, chapter, lo, hi);
+
+    const verseStrings = list.map((v) =>
+      copySettings.includeVerseNumbers ? `${v.verse} ${v.text}` : v.text
+    );
+    const bodyText = copySettings.oneVersePerLine
+      ? verseStrings.join('\n')
+      : verseStrings.join(' ');
+
+    const lines: string[] = [];
+    if (copySettings.includeRefHeader) {
+      lines.push(`${refLabel} (${activeBible.name})`);
+    }
+    lines.push(bodyText);
+
+    if (copySettings.includeNotesAndXrefs) {
+      const anns = list.flatMap((v) => verseAnnotationMap.get(v.verse) || []);
+      const uniqueNotes = Array.from(new Set(anns.map((a) => (a.note || '').trim()).filter(Boolean)));
+      if (uniqueNotes.length > 0) {
+        lines.push('', 'Notes :', ...uniqueNotes.map((n) => `• ${n}`));
+      }
+      const xrefSet = new Set<string>();
+      for (const v of list) {
+        const entries =
+          findOfflineVerseCrossRefs(activeBook.bookNumber, chapter, v.verse)?.entries || [];
+        for (const x of entries) xrefSet.add(x.reference);
+      }
+      if (xrefSet.size > 0) {
+        lines.push('', 'Passages liés :', Array.from(xrefSet).join(' ; '));
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setSelStart(lo);
+      setSelEnd(hi);
+      setExtendedModalOpen(false);
+      showToast(`Copié : ${refLabel}`);
+    } catch {
+      showToast('Impossible de copier automatiquement.');
+    }
+  };
+
+  const handleHighlightRange = async (start: number, end: number, color: HighlightColor) => {
+    if (!activeBible || !activeBook) return;
+    const lo = Math.min(start, end);
+    const hi = Math.max(start, end);
+    const list = chapterVerses.filter((v) => v.verse >= lo && v.verse <= hi);
+    if (list.length === 0) return;
+    const refLabel = formatVerseRangeRef(activeBook.longName, chapter, lo, hi);
+    const text = list.map((v) => `${v.verse} ${v.text}`).join(' ');
+    try {
+      await clearOverlappingHighlights(lo, hi);
+      await addBibleNote({
+        bibleId: selectedBibleId,
+        bibleName: activeBible.name,
+        bookNumber: activeBook.bookNumber,
+        chapter,
+        verseStart: lo,
+        verseEnd: hi,
+        refLabel,
+        textSnapshot: text.slice(0, 4000),
+        type: 'highlight',
+        color,
+        note: '',
+        tags: [],
+      });
+      setSelStart(lo);
+      setSelEnd(hi);
+      setExtendedModalOpen(false);
+      showToast(`Surligné : ${refLabel}`);
+    } catch {
+      showToast('Impossible d’appliquer la surbrillance.');
+    }
+  };
+
   const handleCopySelection = async () => {
     if (!selectedVersesText || !activeBible) return;
     const formatted = `« ${selectedVersesText.text} » — ${selectedVersesText.refLabel} (${activeBible.name})`;
@@ -1048,6 +1375,91 @@ export function BibleView({
     }
   };
 
+  const selectionHighlightAnnotations = useMemo(() => {
+    if (!selectionRange) return [];
+    return chapterAnnotations.filter(
+      (a) =>
+        a.type === 'highlight' &&
+        a.verseStart <= selectionRange.end &&
+        a.verseEnd >= selectionRange.start
+    );
+  }, [chapterAnnotations, selectionRange]);
+
+  const clearOverlappingHighlights = useCallback(
+    async (start: number, end: number) => {
+      if (!activeBible || !activeBook) return 0;
+      const overlapping = chapterAnnotations.filter(
+        (a) => a.type === 'highlight' && a.verseStart <= end && a.verseEnd >= start
+      );
+      for (const hl of overlapping) {
+        await removeBibleNote(hl.id);
+        if (hl.verseStart < start) {
+          const prefixStart = hl.verseStart;
+          const prefixEnd = start - 1;
+          const prefixText = chapterVerses
+            .filter((v) => v.verse >= prefixStart && v.verse <= prefixEnd)
+            .map((v) => `${v.verse} ${v.text}`)
+            .join(' ');
+          await addBibleNote({
+            bibleId: hl.bibleId,
+            bibleName: hl.bibleName,
+            bookNumber: hl.bookNumber,
+            chapter: hl.chapter,
+            verseStart: prefixStart,
+            verseEnd: prefixEnd,
+            refLabel: formatVerseRangeRef(activeBook.longName, hl.chapter, prefixStart, prefixEnd),
+            textSnapshot: (prefixText || hl.textSnapshot).slice(0, 4000),
+            type: 'highlight',
+            color: hl.color,
+            note: hl.note || '',
+            tags: hl.tags || [],
+          });
+        }
+        if (hl.verseEnd > end) {
+          const suffixStart = end + 1;
+          const suffixEnd = hl.verseEnd;
+          const suffixText = chapterVerses
+            .filter((v) => v.verse >= suffixStart && v.verse <= suffixEnd)
+            .map((v) => `${v.verse} ${v.text}`)
+            .join(' ');
+          await addBibleNote({
+            bibleId: hl.bibleId,
+            bibleName: hl.bibleName,
+            bookNumber: hl.bookNumber,
+            chapter: hl.chapter,
+            verseStart: suffixStart,
+            verseEnd: suffixEnd,
+            refLabel: formatVerseRangeRef(activeBook.longName, hl.chapter, suffixStart, suffixEnd),
+            textSnapshot: (suffixText || hl.textSnapshot).slice(0, 4000),
+            type: 'highlight',
+            color: hl.color,
+            note: hl.note || '',
+            tags: hl.tags || [],
+          });
+        }
+      }
+      return overlapping.length;
+    },
+    [activeBible, activeBook, addBibleNote, chapterAnnotations, chapterVerses, removeBibleNote]
+  );
+
+  const handleRemoveHighlight = async () => {
+    if (!selectionRange) return;
+    try {
+      const removedCount = await clearOverlappingHighlights(
+        selectionRange.start,
+        selectionRange.end
+      );
+      if (removedCount > 0) {
+        showToast('Surbrillance retirée.');
+      } else {
+        showToast('Aucune surbrillance sur la sélection.');
+      }
+    } catch {
+      showToast('Impossible de retirer la surbrillance.');
+    }
+  };
+
   const handleSaveHighlight = async (
     type: 'bookmark' | 'highlight' | 'note',
     color: HighlightColor,
@@ -1056,6 +1468,9 @@ export function BibleView({
   ) => {
     if (!selectionRange || !selectedVersesText || !activeBible || !activeBook) return;
     try {
+      if (type === 'highlight') {
+        await clearOverlappingHighlights(selectionRange.start, selectionRange.end);
+      }
       await addBibleNote({
         bibleId: selectedBibleId,
         bibleName: activeBible.name,
@@ -1549,6 +1964,21 @@ export function BibleView({
         </div>
       ) : (
         <>
+          {returnTarget && onReturnToNote && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--app-accent)]/40 bg-[var(--app-accent-soft)] px-3 py-2">
+              <button
+                type="button"
+                onClick={onReturnToNote}
+                className="inline-flex min-w-0 cursor-pointer items-center gap-1.5 text-xs font-semibold text-[var(--app-accent)] hover:underline"
+              >
+                <ChevronLeft className="h-4 w-4 shrink-0" />
+                <span className="truncate">Retour à {returnTarget.label}</span>
+              </button>
+              <span className="hidden shrink-0 text-[11px] text-[var(--app-ink-muted)] sm:inline">
+                Référence ouverte depuis vos notes
+              </span>
+            </div>
+          )}
           {/* Compact Top Bar harmonized with active theme */}
           <div className="bible-themed-bar sticky top-14 z-10 flex h-12 w-full min-w-0 items-center justify-between gap-1.5 rounded-xl px-2 shadow-sm sm:top-16 sm:px-3">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -1609,312 +2039,76 @@ export function BibleView({
             </div>
           </div>
 
-          {/* Selected Verse Action Bar (zero-scroll 2-row mobile layout + formatting + multi-verse) */}
+          {/* Compact Selected Verse Chip Bar (tapping opens MySword-style vertical action menu) */}
           {selectedVersesText && tab === 'read' && (
-            <div className="space-y-2 rounded-xl border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)] p-2.5 text-xs shadow-xs">
-              {/* Header row: reference + range controls + close */}
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-semibold text-[var(--app-ink)]">
-                    {selectedVersesText.refLabel}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)] px-3 py-2 text-xs shadow-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerseMenuOpen(true)}
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--app-accent)] px-3 text-xs font-semibold text-[var(--app-accent-fg)] hover:opacity-92"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <span>{selectedVersesText.refLabel}</span>
+                </button>
+                {selectedVersesText.list.length > 1 && (
+                  <span className="shrink-0 text-[11px] font-semibold tabular-nums text-[var(--app-accent)]">
+                    {selectedVersesText.list.length} versets
                   </span>
-                  {selectedVersesText.list.length > 1 && (
-                    <span className="shrink-0 rounded-full bg-[var(--app-accent)]/15 px-1.5 py-0.5 text-[10px] font-bold text-[var(--app-accent)]">
-                      {selectedVersesText.list.length} v.
-                    </span>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setRangeMode((v) => !v)}
-                    title="Mode sélection multiple (touchez un autre verset)"
-                    className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 text-[10.5px] font-semibold transition ${
-                      rangeMode
-                        ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
-                        : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)]'
-                    }`}
-                  >
-                    Plage
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => extendSelectionEnd(-1)}
-                    disabled={!selectionRange || selectionRange.end <= selectionRange.start}
-                    title="Retirer le dernier verset"
-                    aria-label="Retirer un verset de la sélection"
-                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] disabled:opacity-40"
-                  >
-                    <Minus className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => extendSelectionEnd(1)}
-                    disabled={
-                      !selectionRange ||
-                      chapterVerses.length === 0 ||
-                      selectionRange.end >= chapterVerses[chapterVerses.length - 1].verse
-                    }
-                    title="Étendre au verset suivant"
-                    aria-label="Ajouter le verset suivant à la sélection"
-                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] disabled:opacity-40"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearSelection}
-                    aria-label="Fermer la sélection"
-                    className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-[var(--app-ink-muted)] hover:bg-[var(--app-surface)]"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                )}
               </div>
-
-              {rangeMode && (
-                <p className="rounded-lg bg-[var(--app-surface)]/70 px-2 py-1 text-[10.5px] font-medium text-[var(--app-accent)]">
-                  Sélection multiple active : touchez un autre verset pour définir la fin de la plage.
-                </p>
-              )}
-
-              {/* Row 1: 8 highlight colors in even grid (zero scrollbar) */}
-              <div className="grid grid-cols-8 gap-1 justify-items-center">
-                {HIGHLIGHT_COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => handleSaveHighlight('highlight', c)}
-                    title={`Surligner (${HIGHLIGHT_STYLES[c].label})`}
-                    aria-label={`Surligner en ${HIGHLIGHT_STYLES[c].label}`}
-                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-black/15 bg-[var(--app-surface)] transition hover:scale-105 active:scale-95"
-                  >
-                    <span className={`h-4 w-4 rounded-full ${HIGHLIGHT_STYLES[c].dot}`} />
-                  </button>
-                ))}
-              </div>
-
-              {/* Row 2: Wrapped action buttons (zero clipping) */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => handleSaveHighlight('bookmark', 'slate')}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
+                  onClick={openExtendedRangeModal}
+                  title="Copie et surbrillance étendues"
+                  className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-semibold text-[var(--app-accent)] hover:border-[var(--app-accent)]"
                 >
-                  <Bookmark className="h-3.5 w-3.5" />
-                  <span>Signet</span>
+                  Étendue…
                 </button>
                 <button
                   type="button"
-                  onClick={() => setNoteModalOpen(true)}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
-                >
-                  <StickyNote className="h-3.5 w-3.5" />
-                  <span>Note & Tags</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFormatOpen((v) => !v)}
-                  className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium ${
-                    formatOpen
+                  onClick={() => setRangeMode((v) => !v)}
+                  title="Mode sélection multiple (touchez un autre verset)"
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition ${
+                    rangeMode
                       ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
                       : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)]'
                   }`}
                 >
-                  <Type className="h-3.5 w-3.5" />
-                  <span>Format</span>
+                  Plage
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTab('study')}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-[#9A4D0D] px-2 text-[11px] font-semibold text-white"
+                  onClick={() => extendSelectionEnd(-1)}
+                  disabled={!selectionRange || selectionRange.end <= selectionRange.start}
+                  aria-label="Retirer un verset de la sélection"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] disabled:opacity-40"
                 >
-                  <Sparkles className="h-3 w-3" />
-                  <span>Étude IA</span>
+                  <Minus className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={handleOpenVerseLinks}
-                  title="Trouver les passages liés à ce verset (concordance)"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#9A4D0D]/40 bg-[#FCF7ED] px-2 text-[11px] font-semibold text-[#9A4D0D] dark:bg-[#2A2218] dark:text-[#F0C896]"
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  <span>Liés</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setModulesSubTab('commentary');
-                    setTab('modules');
-                  }}
-                  title="Commentaires MySword pour ce verset"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
-                >
-                  <BookA className="h-3.5 w-3.5 text-[var(--app-accent)]" />
-                  <span>Comm.</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopySelection}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copier</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    activeBible &&
-                    onSendToPreaching({
-                      reference: selectedVersesText.refLabel,
-                      text: selectedVersesText.text,
-                      versionName: activeBible.name,
-                    })
+                  onClick={() => extendSelectionEnd(1)}
+                  disabled={
+                    !selectionRange ||
+                    chapterVerses.length === 0 ||
+                    selectionRange.end >= chapterVerses[chapterVerses.length - 1].verse
                   }
-                  title="Envoyer en Prédication"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
+                  aria-label="Ajouter le verset suivant à la sélection"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink)] disabled:opacity-40"
                 >
-                  <Mic className="h-3.5 w-3.5" />
-                  <span>Préd.</span>
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    activeBible &&
-                    onSendToMeditation({
-                      reference: selectedVersesText.refLabel,
-                      text: selectedVersesText.text,
-                      versionName: activeBible.name,
-                    })
-                  }
-                  title="Méditer ce verset"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
+                  onClick={clearSelection}
+                  aria-label="Fermer la sélection"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[var(--app-ink-muted)] hover:bg-[var(--app-surface)]"
                 >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>Méd.</span>
+                  <X className="h-4 w-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    activeBible &&
-                    onSendToDialogue({
-                      reference: selectedVersesText.refLabel,
-                      text: selectedVersesText.text,
-                      versionName: activeBible.name,
-                    })
-                  }
-                  title="Dialogue"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
-                >
-                  <Feather className="h-3.5 w-3.5" />
-                  <span>Dial.</span>
-                </button>
-                {onSendToAffirmations && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      activeBible &&
-                      onSendToAffirmations({
-                        reference: selectedVersesText.refLabel,
-                        text: selectedVersesText.text,
-                        versionName: activeBible.name,
-                      })
-                    }
-                    title="Déclarer"
-                    className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 text-[11px] font-medium text-[var(--app-ink)]"
-                  >
-                    <Flame className="h-3.5 w-3.5" />
-                    <span>Décl.</span>
-                  </button>
-                )}
               </div>
-
-              {/* Inline Verse Formatting Panel */}
-              {formatOpen && (
-                <div className="space-y-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => applyFormatPatch({ bold: !selectionFormat.bold })}
-                        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-semibold ${
-                          selectionFormat.bold
-                            ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
-                            : 'border-[var(--app-border)] text-[var(--app-ink)]'
-                        }`}
-                      >
-                        <Bold className="h-3.5 w-3.5" />
-                        <span>Gras</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFormatPatch({ italic: !selectionFormat.italic })}
-                        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] italic ${
-                          selectionFormat.italic
-                            ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] font-semibold text-[var(--app-accent)]'
-                            : 'border-[var(--app-border)] text-[var(--app-ink)]'
-                        }`}
-                      >
-                        <Italic className="h-3.5 w-3.5" />
-                        <span>Italique</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFormatPatch({ underline: !selectionFormat.underline })}
-                        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] underline ${
-                          selectionFormat.underline
-                            ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] font-semibold text-[var(--app-accent)]'
-                            : 'border-[var(--app-border)] text-[var(--app-ink)]'
-                        }`}
-                      >
-                        <Underline className="h-3.5 w-3.5" />
-                        <span>Souligné</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => applyFormatPatch({ border: !selectionFormat.border })}
-                        className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] ${
-                          selectionFormat.border
-                            ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] font-semibold text-[var(--app-accent)]'
-                            : 'border-[var(--app-border)] text-[var(--app-ink)]'
-                        }`}
-                      >
-                        <span>Citation</span>
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={clearFormatForSelection}
-                      className="cursor-pointer text-[10.5px] font-medium text-rose-600 hover:underline"
-                    >
-                      Réinitialiser
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[10.5px] font-medium text-[var(--app-ink-muted)]">
-                      Couleur du texte :
-                    </span>
-                    {VERSE_TEXT_COLORS.map((tc) => {
-                      const active = (selectionFormat.color || '') === tc.id;
-                      return (
-                        <button
-                          key={tc.id || 'default'}
-                          type="button"
-                          onClick={() => applyFormatPatch({ color: tc.id })}
-                          className={`inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2 text-[10.5px] ${
-                            active
-                              ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] font-semibold text-[var(--app-ink)]'
-                              : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
-                          }`}
-                        >
-                          <span className={`h-2.5 w-2.5 rounded-full ${tc.dot}`} />
-                          <span>{tc.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -2038,13 +2232,22 @@ export function BibleView({
                           .join(' ');
                         const tokens =
                           showStrongs && v.rawText ? splitTextWithStrongs(v.rawText) : null;
+                        const vPictures = showPictures ? chapterPicturesMap.get(v.verse) || [] : [];
+                        const vComments = showXrefs ? chapterCommentsMap.get(v.verse) || [] : [];
+                        const vXrefs = showXrefs
+                          ? findOfflineVerseCrossRefs(
+                              activeBook?.bookNumber ?? bookNumber,
+                              chapter,
+                              v.verse
+                            )?.entries || []
+                          : [];
 
                         return (
                           <div
                             key={v.verse}
                             id={`verse-${v.verse}`}
                             onClick={(e) => handleVerseClick(v.verse, e.shiftKey)}
-                            className={`cursor-pointer rounded px-1.5 py-1 transition-colors ${
+                            className={`clear-both flow-root cursor-pointer rounded px-1.5 py-1.5 transition-colors ${
                               vFmt?.border ? 'border-l-2 border-[#9A4D0D] pl-2.5' : ''
                             } ${
                               isSpeaking
@@ -2053,8 +2256,35 @@ export function BibleView({
                                   ? 'bg-[#D6DCE2] dark:bg-[#2E3B4E]'
                                   : hlClass || 'hover:bg-[var(--app-surface-muted)]/55'
                             }`}
-                            style={{ fontSize: `${fontSize}px`, lineHeight: 1.42 }}
+                            style={{ fontSize: `${fontSize}px`, lineHeight: 1.44 }}
                           >
+                            {vPictures.length > 0 && (
+                              <div className="float-right ml-3 mb-1.5 flex flex-col gap-1.5">
+                                {vPictures.map((pic, pi) => (
+                                  <button
+                                    key={`${v.verse}-pic-${pi}`}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setLightboxImage({
+                                        src: pic.src,
+                                        caption: `${activeBook?.longName || ''} ${chapter}:${v.verse} · ${pic.moduleTitle}`,
+                                      });
+                                    }}
+                                    title={`Agrandir l’illustration (${pic.moduleTitle})`}
+                                    className="cursor-zoom-in overflow-hidden rounded-lg border border-[var(--app-border)] bg-white p-0.5 shadow-sm transition hover:border-[var(--app-accent)]"
+                                  >
+                                    <img
+                                      src={pic.src}
+                                      alt={`Illustration ${activeBook?.longName || ''} ${chapter}:${v.verse}`}
+                                      loading={pic.src.startsWith('data:') ? undefined : 'lazy'}
+                                      decoding="async"
+                                      className="max-h-36 max-w-[132px] rounded-md object-contain sm:max-h-44 sm:max-w-[176px]"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                             <span className="mysword-verse-num mr-1.5 font-sans text-[0.86em] font-bold tabular-nums text-[var(--app-ink)]">
                               {v.verse}
                             </span>
@@ -2079,6 +2309,37 @@ export function BibleView({
                                   )
                                 : v.text}
                             </span>
+                            {showXrefs && (vXrefs.length > 0 || vComments.length > 0) && (
+                              <span className="ml-1.5 inline-flex flex-wrap items-center gap-1.5 align-baseline font-sans text-[0.78em]">
+                                {vXrefs.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setXrefModalState({ verse: v.verse, mode: 'xref' });
+                                    }}
+                                    title={`${vXrefs.length} référence(s) croisée(s)`}
+                                    className="cursor-pointer font-semibold text-blue-700 underline decoration-blue-700/70 underline-offset-2 hover:text-blue-900 dark:text-sky-400 dark:decoration-sky-400/70"
+                                  >
+                                    xref-{vXrefs.length}
+                                  </button>
+                                )}
+                                {vComments.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setXrefModalState({ verse: v.verse, mode: 'cmt' });
+                                    }}
+                                    title={`${vComments.length} commentaire(s) disponible(s)`}
+                                    className="inline-flex cursor-pointer items-center gap-0.5 font-semibold text-indigo-700 underline decoration-indigo-700/60 underline-offset-2 hover:text-indigo-900 dark:text-indigo-300"
+                                  >
+                                    <MessageSquareText className="h-3.5 w-3.5" />
+                                    <span>[cmt-{vComments.length}]</span>
+                                  </button>
+                                )}
+                              </span>
+                            )}
                             {(hasBm || hasNote || verseTags.length > 0) && (
                               <span className="ml-1 inline-flex flex-wrap items-center gap-1 align-middle">
                                 {hasBm && <Bookmark className="h-3 w-3 fill-current text-[#5B67F1]" />}
@@ -2599,6 +2860,27 @@ export function BibleView({
                           </button>
                         ))}
                       </div>
+
+                      <div className="rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                        <AiContentActions
+                          compact
+                          title={`Concordance · ${concordanceResult.theme}`}
+                          sourceLabel="Concordance biblique"
+                          content={[
+                            concordanceResult.definition,
+                            concordanceResult.strongHint
+                              ? `Indice Strong’s : ${concordanceResult.strongHint}`
+                              : '',
+                            '',
+                            ...concordanceResult.entries.map(
+                              (e) =>
+                                `• **${e.reference}** : « ${e.excerpt} »${e.relevance ? ` — ${e.relevance}` : ''}`
+                            ),
+                          ]
+                            .filter(Boolean)
+                            .join('\n')}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2773,15 +3055,21 @@ export function BibleView({
                     }
                     jumpToVerse(bNum, ch, vs);
                   }}
-                  onModulesChanged={(list) =>
+                  onModulesChanged={(list) => {
                     setHasBundledEaston(
                       list.some(
                         (m) =>
                           m.id === BUNDLED_EASTON_ID ||
                           m.abbreviation.toLowerCase() === 'easton'
                       )
-                    )
-                  }
+                    );
+                    const cmts = list.filter((m) => m.kind === 'commentary');
+                    setCmtModulesMeta(cmts);
+                    const liveIds = new Set(cmts.map((c) => c.id));
+                    for (const cachedId of Array.from(cmtEntriesCacheRef.current.keys())) {
+                      if (!liveIds.has(cachedId)) cmtEntriesCacheRef.current.delete(cachedId);
+                    }
+                  }}
                   onNotify={showToast}
                 />
               )}
@@ -2789,6 +3077,57 @@ export function BibleView({
               {/* SETTINGS / IMPORT / STRONG'S LEXICON */}
               {tab === 'settings' && (
                 <div className="space-y-4">
+                  {/* Inline Display Options (Illustrations & Cross-References) */}
+                  <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-4">
+                    <div>
+                      <h3 className="font-serif text-lg font-semibold text-[var(--app-ink)]">
+                        Affichage pendant la lecture
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+                        Choisissez ce qui apparaît automatiquement à côté des versets.
+                      </p>
+                    </div>
+                    <div className="divide-y divide-[var(--app-border)]">
+                      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 py-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <ImageIcon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--app-accent)]" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[var(--app-ink)]">
+                              Illustrations bibliques (.cmt)
+                            </p>
+                            <p className="text-[11px] text-[var(--app-ink-muted)]">
+                              Affiche les images des modules comme Bible pictures.cmt à côté des versets.
+                            </p>
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={showPictures}
+                          onChange={(e) => setShowPictures(e.target.checked)}
+                          className="h-4.5 w-4.5 shrink-0 cursor-pointer accent-[var(--app-accent)]"
+                        />
+                      </label>
+                      <label className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 py-2">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-700 dark:text-sky-400" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-[var(--app-ink)]">
+                              Liens xref & badges commentaires
+                            </p>
+                            <p className="text-[11px] text-[var(--app-ink-muted)]">
+                              Affiche les liens cliquables xref et [cmt] en fin de verset pour ouvrir notes et parallèles.
+                            </p>
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={showXrefs}
+                          onChange={(e) => setShowXrefs(e.target.checked)}
+                          className="h-4.5 w-4.5 shrink-0 cursor-pointer accent-[var(--app-accent)]"
+                        />
+                      </label>
+                    </div>
+                  </div>
                   {/* Bundled 1-click resources */}
                   <div className="space-y-2.5 rounded-xl border border-[var(--app-accent)]/35 bg-[var(--app-surface)] p-4">
                     <div>
@@ -3181,6 +3520,927 @@ export function BibleView({
         />
       )}
 
+      {/* MySword-style Vertical Verse Action Drawer */}
+      {verseMenuOpen && selectedVersesText && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/50"
+          onClick={() => setVerseMenuOpen(false)}
+        >
+          <aside
+            className="flex h-full w-[min(320px,84vw)] flex-col overflow-y-auto border-r border-white/10 bg-[#1F2329] text-[#F2F4F7] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-white/10 bg-[#1F2329] px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate font-serif text-base font-semibold text-white">
+                  {selectedVersesText.refLabel}
+                </p>
+                <p className="truncate text-[11px] text-white/60">
+                  {selectedVersesText.list.length > 1
+                    ? `${selectedVersesText.list.length} versets sélectionnés`
+                    : activeMeta?.name || ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerseMenuOpen(false)}
+                aria-label="Fermer le menu"
+                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/75 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4.5 w-4.5" />
+              </button>
+            </div>
+
+            <nav className="flex-1 divide-y divide-white/5 py-1 text-[13.5px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  setSearchQuery(selectedVersesText.refLabel);
+                  setTab('search');
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Search className="h-4.5 w-4.5 shrink-0 text-sky-400" />
+                <span>Chercher {selectedVersesText.refLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  setModulesSubTab('dictionary');
+                  setTab('modules');
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <BookA className="h-4.5 w-4.5 shrink-0 text-rose-400" />
+                <span>Dictionnaire (.dct)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  setTab('compare');
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Columns2 className="h-4.5 w-4.5 shrink-0 text-amber-300" />
+                <span>Comparer {selectedVersesText.refLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormatOpen((v) => !v)}
+                className="flex min-h-[46px] w-full cursor-pointer items-center justify-between gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <span className="flex items-center gap-3.5">
+                  <Type className="h-4.5 w-4.5 shrink-0 text-violet-300" />
+                  <span>Format {selectedVersesText.refLabel}</span>
+                </span>
+                <span className="text-[11px] text-white/50">{formatOpen ? '▲' : '▼'}</span>
+              </button>
+
+              {formatOpen && (
+                <div className="space-y-2.5 bg-black/25 px-4 py-3 text-xs">
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyFormatPatch({ bold: !selectionFormat.bold })}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 font-semibold ${
+                        selectionFormat.bold
+                          ? 'border-sky-400 bg-sky-500/25 text-white'
+                          : 'border-white/20 text-white/80'
+                      }`}
+                    >
+                      <Bold className="h-3.5 w-3.5" />
+                      <span>Gras</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyFormatPatch({ italic: !selectionFormat.italic })}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 italic ${
+                        selectionFormat.italic
+                          ? 'border-sky-400 bg-sky-500/25 text-white'
+                          : 'border-white/20 text-white/80'
+                      }`}
+                    >
+                      <Italic className="h-3.5 w-3.5" />
+                      <span>Italique</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyFormatPatch({ underline: !selectionFormat.underline })}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 underline ${
+                        selectionFormat.underline
+                          ? 'border-sky-400 bg-sky-500/25 text-white'
+                          : 'border-white/20 text-white/80'
+                      }`}
+                    >
+                      <Underline className="h-3.5 w-3.5" />
+                      <span>Souligné</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyFormatPatch({ border: !selectionFormat.border })}
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2.5 ${
+                        selectionFormat.border
+                          ? 'border-sky-400 bg-sky-500/25 text-white'
+                          : 'border-white/20 text-white/80'
+                      }`}
+                    >
+                      <span>Citation</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {VERSE_TEXT_COLORS.map((tc) => {
+                      const active = (selectionFormat.color || '') === tc.id;
+                      return (
+                        <button
+                          key={tc.id || 'default'}
+                          type="button"
+                          onClick={() => applyFormatPatch({ color: tc.id })}
+                          className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-[11px] ${
+                            active
+                              ? 'border-sky-400 bg-sky-500/25 font-semibold text-white'
+                              : 'border-white/20 text-white/75'
+                          }`}
+                        >
+                          <span className={`h-2.5 w-2.5 rounded-full ${tc.dot}`} />
+                          <span>{tc.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearFormatForSelection}
+                    className="cursor-pointer text-[11px] font-medium text-rose-300 hover:underline"
+                  >
+                    Réinitialiser la mise en forme
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setHighlightPickerOpen((v) => !v)}
+                className="flex min-h-[46px] w-full cursor-pointer items-center justify-between gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <span className="flex items-center gap-3.5">
+                  <Highlighter className="h-4.5 w-4.5 shrink-0 text-amber-400" />
+                  <span>Mettre en surbrillance</span>
+                </span>
+                <span className="text-[11px] text-white/50">
+                  {highlightPickerOpen ? '▲' : '▼'}
+                </span>
+              </button>
+
+              {highlightPickerOpen && (
+                <div className="space-y-2 bg-black/25 px-4 py-3">
+                  <div className="grid grid-cols-8 gap-1.5 justify-items-center">
+                    {HIGHLIGHT_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => {
+                          handleSaveHighlight('highlight', c);
+                          setVerseMenuOpen(false);
+                        }}
+                        title={`Surligner (${HIGHLIGHT_STYLES[c].label})`}
+                        aria-label={`Surligner en ${HIGHLIGHT_STYLES[c].label}`}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 transition hover:scale-105"
+                      >
+                        <span className={`h-4.5 w-4.5 rounded-full ${HIGHLIGHT_STYLES[c].dot}`} />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleRemoveHighlight();
+                        setVerseMenuOpen(false);
+                      }}
+                      disabled={selectionHighlightAnnotations.length === 0}
+                      title="Enlever la surbrillance"
+                      aria-label="Enlever la surbrillance"
+                      className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-rose-300/45 bg-rose-500/20 text-rose-200 transition hover:bg-rose-500/35 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <Eraser className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleSaveHighlight('highlight', 'amber');
+                  setVerseMenuOpen(false);
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Highlighter className="h-4.5 w-4.5 shrink-0 text-yellow-300" />
+                <span>Surlignage rapide</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  openExtendedRangeModal();
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Highlighter className="h-4.5 w-4.5 shrink-0 text-amber-300" />
+                <span>Surbrillance étendue…</span>
+              </button>
+
+              {selectionHighlightAnnotations.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveHighlight();
+                    setVerseMenuOpen(false);
+                  }}
+                  className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-rose-300 hover:bg-rose-500/15"
+                >
+                  <Eraser className="h-4.5 w-4.5 shrink-0 text-rose-300" />
+                  <span>Enlever surbrillance {selectedVersesText.refLabel}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleSaveHighlight('bookmark', 'slate');
+                  setVerseMenuOpen(false);
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Bookmark className="h-4.5 w-4.5 shrink-0 text-yellow-400" />
+                <span>Balise / Signet {selectedVersesText.refLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const vTarget = selectionRange?.start ?? selStart ?? 1;
+                  setVerseMenuOpen(false);
+                  setXrefModalState({
+                    verse: vTarget,
+                    mode: chapterCommentsMap.has(vTarget) ? 'cmt' : 'xref',
+                  });
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <MessageSquareText className="h-4.5 w-4.5 shrink-0 text-blue-400" />
+                <span>Commentaires & xref</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  handleOpenVerseLinks();
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Link2 className="h-4.5 w-4.5 shrink-0 text-cyan-300" />
+                <span>Passages liés (concordance)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  handleCopySelection();
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Copy className="h-4.5 w-4.5 shrink-0 text-slate-300" />
+                <span>Copier {selectedVersesText.refLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  openExtendedRangeModal();
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <FileText className="h-4.5 w-4.5 shrink-0 text-slate-300" />
+                <span>Copie {selectedVersesText.refLabel} étendue…</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  setNoteModalOpen(true);
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <StickyNote className="h-4.5 w-4.5 shrink-0 text-emerald-300" />
+                <span>Ajouter / Éditer note & tags</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  setTab('study');
+                }}
+                className="flex min-h-[46px] w-full cursor-pointer items-center gap-3.5 px-4 text-left hover:bg-white/10"
+              >
+                <Sparkles className="h-4.5 w-4.5 shrink-0 text-amber-400" />
+                <span>Étude biblique IA</span>
+              </button>
+
+              <div className="px-4 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/45">
+                Envoyer vers
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    dispatchContentHandoff('bibleStudies', {
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <BookOpenCheck className="h-4 w-4 shrink-0 text-sky-300" />
+                <span>Études bibliques</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    onSendToPreaching({
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <Mic className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>Prédication</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    dispatchContentHandoff('sermonNotes', {
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <Headphones className="h-4 w-4 shrink-0 text-cyan-300" />
+                <span>Notes de sermon</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    onSendToMeditation({
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <Sparkles className="h-4 w-4 shrink-0 text-violet-300" />
+                <span>Méditation</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    onSendToDialogue({
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <Feather className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span>Dialogue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVerseMenuOpen(false);
+                  if (activeBible) {
+                    dispatchContentHandoff('instructions', {
+                      reference: selectedVersesText.refLabel,
+                      text: selectedVersesText.text,
+                      versionName: activeBible.name,
+                    });
+                  }
+                }}
+                className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+              >
+                <Compass className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>Instructions divines</span>
+              </button>
+              {onSendToAffirmations && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerseMenuOpen(false);
+                    if (activeBible) {
+                      onSendToAffirmations({
+                        reference: selectedVersesText.refLabel,
+                        text: selectedVersesText.text,
+                        versionName: activeBible.name,
+                      });
+                    }
+                  }}
+                  className="flex min-h-[42px] w-full cursor-pointer items-center gap-3.5 px-4 text-left text-white/90 hover:bg-white/10"
+                >
+                  <Flame className="h-4 w-4 shrink-0 text-orange-300" />
+                  <span>Déclarations</span>
+                </button>
+              )}
+            </nav>
+          </aside>
+        </div>
+      )}
+
+      {/* MySword-style Extended Copy & Highlight Verse Range Modal */}
+      {extendedModalOpen && activeBook && (() => {
+        const lo = Math.min(extendedStart, extendedEnd);
+        const hi = Math.max(extendedStart, extendedEnd);
+        const visibleVerses = extendedShowAllChapter
+          ? chapterVerses
+          : chapterVerses.filter((v) => v.verse >= extendedStart);
+        const rangeLabel = formatVerseRangeRef(activeBook.longName, chapter, lo, hi);
+        const selectedCount = Math.max(1, hi - lo + 1);
+        const hasHighlightInRange = chapterAnnotations.some(
+          (a) => a.type === 'highlight' && a.verseStart <= hi && a.verseEnd >= lo
+        );
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3"
+            onClick={() => setExtendedModalOpen(false)}
+          >
+            <div
+              className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#26292E] text-[#F1F3F5] shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 bg-[#1F2227] px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate font-serif text-base font-semibold text-white">
+                    {rangeLabel}
+                  </p>
+                  <p className="text-[11px] text-white/60">
+                    Touchez le verset final pour étendre · {selectedCount} verset{selectedCount > 1 ? 's' : ''}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setExtendedShowAllChapter((v) => !v)}
+                    className={`cursor-pointer rounded-md border px-2 py-1 text-[10.5px] font-semibold transition ${
+                      extendedShowAllChapter
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-white/20 text-white/80 hover:bg-white/10'
+                    }`}
+                  >
+                    {extendedShowAllChapter ? 'Depuis début' : 'Tout chapitre'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const first = chapterVerses[0]?.verse ?? 1;
+                      const last = chapterVerses[chapterVerses.length - 1]?.verse ?? hi;
+                      setExtendedShowAllChapter(true);
+                      setExtendedStart(first);
+                      setExtendedEnd(last);
+                    }}
+                    className="cursor-pointer rounded-md border border-white/20 px-2 py-1 text-[10.5px] font-semibold text-white/80 hover:bg-white/10"
+                  >
+                    Tout
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Verse Selector Rows (MySword style) */}
+              <div className="flex-1 divide-y divide-white/10 overflow-y-auto">
+                {visibleVerses.map((v) => {
+                  const inRange = v.verse >= lo && v.verse <= hi;
+                  const isBoundary = v.verse === extendedEnd;
+                  return (
+                    <button
+                      key={v.verse}
+                      type="button"
+                      onClick={() => {
+                        if (v.verse < extendedStart) {
+                          setExtendedStart(v.verse);
+                        } else {
+                          setExtendedEnd(v.verse);
+                        }
+                      }}
+                      className={`flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left transition ${
+                        inRange ? 'bg-amber-500/15' : 'hover:bg-white/5'
+                      }`}
+                    >
+                      <span className="w-7 shrink-0 text-right font-sans text-sm font-bold tabular-nums text-white">
+                        {v.verse}
+                      </span>
+                      <span className="min-w-0 flex-1 line-clamp-2 text-[13px] leading-snug text-white/85">
+                        {v.text}
+                      </span>
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition ${
+                          inRange
+                            ? isBoundary
+                              ? 'border-amber-400 bg-amber-400 text-[#1F2227]'
+                              : 'border-amber-400 bg-amber-400/25 text-amber-300'
+                            : 'border-white/50 text-transparent'
+                        }`}
+                      >
+                        {inRange && <Check className="h-3 w-3 stroke-[3]" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Extended Highlight Color Swatches + Eraser */}
+              <div className="border-t border-white/10 bg-[#202328] px-3.5 py-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-wider text-white/60">
+                    Surligner
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {HIGHLIGHT_COLORS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => handleHighlightRange(lo, hi, c)}
+                        title={`Surligner ${rangeLabel} (${HIGHLIGHT_STYLES[c].label})`}
+                        aria-label={`Surligner en ${HIGHLIGHT_STYLES[c].label}`}
+                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-white/10 transition hover:scale-105"
+                      >
+                        <span className={`h-4 w-4 rounded-full ${HIGHLIGHT_STYLES[c].dot}`} />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={!hasHighlightInRange}
+                      onClick={async () => {
+                        await clearOverlappingHighlights(lo, hi);
+                        setExtendedModalOpen(false);
+                        showToast(`Surbrillance retirée (${rangeLabel}).`);
+                      }}
+                      title="Enlever la surbrillance de cette plage"
+                      aria-label="Enlever la surbrillance de cette plage"
+                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-rose-400/45 bg-rose-500/20 text-rose-200 transition hover:bg-rose-500/35 disabled:cursor-not-allowed disabled:opacity-35"
+                    >
+                      <Eraser className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Collapsible Copy Settings */}
+              {extendedCopySettingsOpen && (
+                <div className="space-y-2 border-t border-white/10 bg-[#1B1E22] px-4 py-3 text-xs text-white/85">
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span>Inclure l’en-tête (référence &amp; version)</span>
+                    <input
+                      type="checkbox"
+                      checked={copySettings.includeRefHeader}
+                      onChange={(e) =>
+                        setCopySettings((s) => ({ ...s, includeRefHeader: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span>Inclure les numéros de versets</span>
+                    <input
+                      type="checkbox"
+                      checked={copySettings.includeVerseNumbers}
+                      onChange={(e) =>
+                        setCopySettings((s) => ({ ...s, includeVerseNumbers: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span>1 verset par ligne (retour à la ligne)</span>
+                    <input
+                      type="checkbox"
+                      checked={copySettings.oneVersePerLine}
+                      onChange={(e) =>
+                        setCopySettings((s) => ({ ...s, oneVersePerLine: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+                  <label className="flex cursor-pointer items-center justify-between gap-2">
+                    <span>Inclure notes &amp; références croisées</span>
+                    <input
+                      type="checkbox"
+                      checked={copySettings.includeNotesAndXrefs}
+                      onChange={(e) =>
+                        setCopySettings((s) => ({ ...s, includeNotesAndXrefs: e.target.checked }))
+                      }
+                      className="accent-amber-400"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {/* Bottom Action Bar matching screenshot */}
+              <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#1B1E22] px-3 py-2.5 text-xs font-semibold uppercase tracking-wide">
+                <button
+                  type="button"
+                  onClick={() => handleCopyExtendedRange(lo, hi)}
+                  className="cursor-pointer rounded-lg bg-amber-500 px-3.5 py-2 text-[#1A1A1A] hover:bg-amber-400"
+                >
+                  Copier
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtendedCopySettingsOpen((v) => !v)}
+                  className={`cursor-pointer rounded-lg px-2.5 py-2 transition ${
+                    extendedCopySettingsOpen
+                      ? 'bg-white/15 text-amber-300'
+                      : 'text-[#E07A4B] hover:bg-white/10'
+                  }`}
+                >
+                  Paramètres de copie
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExtendedModalOpen(false)}
+                  className="cursor-pointer rounded-lg px-3 py-2 text-[#E07A4B] hover:bg-white/10"
+                >
+                  Annuler
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Separated Cross-References (xref) & Commentary (.cmt) Modal */}
+      {xrefModalState !== null && (() => {
+        const targetVerse = xrefModalState.verse;
+        const activeMode = xrefModalState.mode;
+        const bNum = activeBook?.bookNumber ?? bookNumber;
+        const xrefs = findOfflineVerseCrossRefs(bNum, chapter, targetVerse)?.entries || [];
+        const cmts = chapterCommentsMap.get(targetVerse) || [];
+        const modalRef = `${activeBook?.longName || ''} ${chapter}:${targetVerse}`;
+
+        const handlePopupRichClick = (e: React.MouseEvent<HTMLDivElement>) => {
+          const target = e.target as HTMLElement | null;
+          if (!target) return;
+          const bSpan = target.closest('[data-ms-bible]') as HTMLElement | null;
+          if (bSpan) {
+            const ref = bSpan.getAttribute('data-ms-bible') || '';
+            const parts = ref.split('.').map(Number);
+            if (parts.length >= 3 && parts.every((n) => Number.isFinite(n))) {
+              setXrefModalState(null);
+              jumpToVerse(mySwordBookToCanonical(parts[0]), parts[1], parts[2]);
+            }
+            return;
+          }
+          const dSpan = target.closest('[data-ms-dict]') as HTMLElement | null;
+          if (dSpan) {
+            setXrefModalState(null);
+            setModulesSubTab('dictionary');
+            setTab('modules');
+            return;
+          }
+          const cSpan = target.closest('[data-ms-cmt]') as HTMLElement | null;
+          if (cSpan) {
+            setXrefModalState(null);
+            setModulesSubTab('commentary');
+            setTab('modules');
+          }
+        };
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-3 sm:items-center"
+            onClick={() => setXrefModalState(null)}
+          >
+            <div
+              className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--app-border)] px-4 py-3">
+                <div className="min-w-0">
+                  <h3 className="truncate font-serif text-lg font-semibold text-[var(--app-ink)]">
+                    {activeMode === 'xref'
+                      ? `Références croisées · ${modalRef}`
+                      : `Commentaires (.cmt) · ${modalRef}`}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setXrefModalState(null)}
+                  aria-label="Fermer"
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {xrefs.length > 0 && cmts.length > 0 && (
+                <div className="flex gap-1.5 border-b border-[var(--app-border)] bg-[var(--app-bg)] px-4 py-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setXrefModalState({ verse: targetVerse, mode: 'xref' })}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                      activeMode === 'xref'
+                        ? 'bg-blue-700 text-white'
+                        : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]'
+                    }`}
+                  >
+                    <Link2 className="h-3.5 w-3.5" />
+                    <span>Passages croisés ({xrefs.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setXrefModalState({ verse: targetVerse, mode: 'cmt' })}
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                      activeMode === 'cmt'
+                        ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                        : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    <span>Commentaires ({cmts.length})</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+                {activeMode === 'xref' && (
+                  <>
+                    {xrefs.length > 0 ? (
+                      <div className="space-y-2">
+                        {xrefs.map((xr) => {
+                          const previewVerse = activeBible?.verses.find(
+                            (bv) =>
+                              bv.bookNumber === xr.bookNumber &&
+                              bv.chapter === xr.chapter &&
+                              bv.verse === xr.verse
+                          );
+                          return (
+                            <button
+                              key={`${xr.bookNumber}-${xr.chapter}-${xr.verse}`}
+                              type="button"
+                              onClick={() => {
+                                setXrefModalState(null);
+                                jumpToVerse(xr.bookNumber, xr.chapter, xr.verse);
+                              }}
+                              className="block w-full cursor-pointer rounded-xl border border-blue-700/20 bg-blue-50/60 p-3 text-left transition hover:border-blue-600/45 hover:bg-blue-100/70 dark:border-sky-400/25 dark:bg-sky-950/30 dark:hover:bg-sky-950/55"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 font-semibold text-blue-800 dark:text-sky-300">
+                                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{xr.reference}</span>
+                                </span>
+                                <ExternalLink className="h-3 w-3 shrink-0 text-blue-700/70 dark:text-sky-400/70" />
+                              </div>
+                              {previewVerse?.text && (
+                                <p className="mt-1.5 font-serif text-[13px] leading-relaxed text-[var(--app-ink)]">
+                                  {previewVerse.text}
+                                </p>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="py-6 text-center text-xs text-[var(--app-ink-muted)]">
+                        Aucune référence croisée trouvée pour ce verset.
+                      </p>
+                    )}
+                  </>
+                )}
+
+                {activeMode === 'cmt' && (
+                  <>
+                    {cmts.length > 0 ? (
+                      <div className="space-y-2.5">
+                        {cmts.map((item, idx) => (
+                          <article
+                            key={`${item.moduleTitle}-${item.entry.fromVerse}-${idx}`}
+                            className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3"
+                          >
+                            <p className="mb-1.5 text-[11px] font-semibold text-[var(--app-gold)]">
+                              {item.moduleTitle}
+                            </p>
+                            <div
+                              onClick={handlePopupRichClick}
+                              className="max-w-none space-y-1.5 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_i]:italic [&_img]:my-2 [&_img]:max-h-60 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:border [&_img]:border-[var(--app-border)] [&_img]:object-contain [&_strong]:font-bold [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-cmt]]:cursor-pointer [&_[data-ms-cmt]]:font-medium [&_[data-ms-cmt]]:text-blue-600 [&_[data-ms-cmt]]:underline [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline"
+                              dangerouslySetInnerHTML={{
+                                __html: sanitizeMySwordHtml(item.entry.data),
+                              }}
+                            />
+                          </article>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="py-6 text-center text-xs text-[var(--app-ink-muted)]">
+                        Aucun commentaire local trouvé pour ce verset.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-2 border-t border-[var(--app-border)] pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelStart(targetVerse);
+                          setSelEnd(targetVerse);
+                          setXrefModalState(null);
+                          setModulesSubTab('commentary');
+                          setTab('modules');
+                        }}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 text-xs font-semibold text-[var(--app-ink)]"
+                      >
+                        <BookA className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                        <span>Tous les commentaires</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelStart(targetVerse);
+                          setSelEnd(targetVerse);
+                          setXrefModalState(null);
+                          setModulesSubTab('dictionary');
+                          setTab('modules');
+                        }}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-3 text-xs font-semibold text-[var(--app-ink)]"
+                      >
+                        <BookOpen className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+                        <span>Ouvrir le dictionnaire</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Illustration Image Lightbox */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            aria-label="Fermer l’image"
+            className="absolute top-4 right-4 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.caption}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82vh] max-w-[94vw] rounded-xl bg-white object-contain p-1 shadow-2xl"
+          />
+          <p className="mt-3 text-center text-xs font-medium text-white/85">
+            {lightboxImage.caption}
+          </p>
+        </div>
+      )}
+
       {/* Strong's Lexicon Detail Modal */}
       <StrongDetailModal
         strongRef={activeStrongRef}
@@ -3289,21 +4549,38 @@ export function BibleView({
               placeholder="Votre méditation ou observation sur ce verset…"
               className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-sm text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
             />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setNoteModalOpen(false)}
-                className="cursor-pointer rounded-lg border border-[var(--app-border)] px-3.5 py-2 text-xs font-medium"
-              >
-                Annuler
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSaveHighlight('note', noteColor, noteDraft, noteTags)}
-                className="app-accent-btn cursor-pointer rounded-lg px-4 py-2 text-xs font-medium"
-              >
-                Enregistrer
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {selectionHighlightAnnotations.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveHighlight();
+                    setNoteModalOpen(false);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-500/35 px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  <span>Enlever surbrillance</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNoteModalOpen(false)}
+                  className="cursor-pointer rounded-lg border border-[var(--app-border)] px-3.5 py-2 text-xs font-medium"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveHighlight('note', noteColor, noteDraft, noteTags)}
+                  className="app-accent-btn cursor-pointer rounded-lg px-4 py-2 text-xs font-medium"
+                >
+                  Enregistrer
+                </button>
+              </div>
             </div>
           </div>
         </div>

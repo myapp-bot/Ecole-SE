@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Check,
   Clock,
+  Copy,
   HeartHandshake,
   Lightbulb,
   Link2,
@@ -15,7 +17,8 @@ import {
   User,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { apiUrl } from '../lib/api';
+import { apiUrl, formatClientAiError } from '../lib/api';
+import { AiContentActions } from './AiContentActions';
 import { SpeakButton } from './SpeakButton';
 
 export interface StudyTitleExplanation {
@@ -118,6 +121,72 @@ function writeCache(key: string, value: BibleStudyData): void {
   }
 }
 
+function formatStudyMarkdown(
+  study: BibleStudyData,
+  reference: string,
+  qaHistory: { q: string; a: string }[]
+): string {
+  const parts: string[] = [`# ${reference}`];
+  if (study.summary) parts.push('', study.summary);
+  if (study.deepStudy) parts.push('', '## Étude approfondie', study.deepStudy);
+  if (study.whatYouMightMiss?.length) {
+    parts.push(
+      '',
+      '## Éclairages précieux',
+      ...study.whatYouMightMiss.map((i) => `- **${i.title}** : ${i.explanation}`)
+    );
+  }
+  if (study.teachings?.length) {
+    parts.push(
+      '',
+      '## Enseignements clés',
+      ...study.teachings.map((i) => `- **${i.title}** : ${i.explanation}`)
+    );
+  }
+  if (study.characters?.length) {
+    parts.push(
+      '',
+      '## Personnages',
+      ...study.characters.map(
+        (c) => `- **${c.name}**${c.role ? ` (${c.role})` : ''} : ${c.description}`
+      )
+    );
+  }
+  if (study.timeline?.length) {
+    parts.push(
+      '',
+      '## Chronologie',
+      ...study.timeline.map((t, i) => `${i + 1}. **${t.label}** — ${t.description}`)
+    );
+  }
+  if (study.places?.length) {
+    parts.push('', '## Lieux', ...study.places.map((p) => `- **${p.name}** : ${p.description}`));
+  }
+  if (study.relatedPassages?.length) {
+    parts.push(
+      '',
+      '## Passages liés',
+      ...study.relatedPassages.map((r) => `- **${r.reference}** : ${r.note}`)
+    );
+  }
+  if (study.themes?.length) parts.push('', `**Thèmes :** ${study.themes.join(', ')}`);
+  if (study.keyVerses?.length) parts.push(`**Versets parallèles :** ${study.keyVerses.join(', ')}`);
+  if (study.liveIt?.length) {
+    parts.push('', '## Applications pratiques', ...study.liveIt.map((l) => `- ${l}`));
+  } else if (study.application) {
+    parts.push('', '## Application', study.application);
+  }
+  if (study.prayer) parts.push('', '## Prière', study.prayer);
+  if (qaHistory.length > 0) {
+    parts.push(
+      '',
+      '## Questions & Réponses',
+      ...qaHistory.flatMap((qa) => [`**Q :** ${qa.q}`, `**R :** ${qa.a}`, ''])
+    );
+  }
+  return parts.join('\n').trim();
+}
+
 export function BibleStudySheet({
   reference,
   passageText = '',
@@ -142,6 +211,7 @@ export function BibleStudySheet({
   const [question, setQuestion] = useState('');
   const [qaLoading, setQaLoading] = useState(false);
   const [qaHistory, setQaHistory] = useState<Array<{ q: string; a: string }>>([]);
+  const [copiedQaIdx, setCopiedQaIdx] = useState<number | null>(null);
   const reqIdRef = useRef(0);
 
   const themeSlug = planTheme.trim().toLowerCase().slice(0, 40);
@@ -217,11 +287,7 @@ export function BibleStudySheet({
         }
       } catch (err) {
         if (reqId === reqIdRef.current) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Connexion requise pour générer cette étude biblique (elle sera ensuite conservée hors ligne).'
-          );
+          setError(formatClientAiError(err, lang));
         }
       } finally {
         if (reqId === reqIdRef.current) {
@@ -272,10 +338,7 @@ export function BibleStudySheet({
         ...prev,
         {
           q,
-          a:
-            err instanceof Error
-              ? err.message
-              : 'Impossible de répondre hors ligne. Réessayez avec une connexion internet.',
+          a: formatClientAiError(err, lang),
         },
       ]);
     } finally {
@@ -777,6 +840,15 @@ export function BibleStudySheet({
           </div>
         ) : null}
 
+        {study && (
+          <AiContentActions
+            compact
+            title={`Étude · ${reference}`}
+            sourceLabel="Étude biblique IA"
+            content={formatStudyMarkdown(study, reference, qaHistory)}
+          />
+        )}
+
         {/* Q&A Follow-up Panel */}
         <div className="border-t border-[#E5C9A2] pt-3 dark:border-[#5D4830]">
           {!qaOpen ? (
@@ -797,8 +869,30 @@ export function BibleStudySheet({
                   <div className="ml-auto max-w-[90%] rounded-xl bg-[#9A4D0D] px-3 py-2 text-white">
                     {item.q}
                   </div>
-                  <div className="max-w-[95%] rounded-xl border border-[#E5C9A2] bg-white px-3 py-2 leading-relaxed text-[#2C2318] dark:border-[#5D4830] dark:bg-[#2A2218] dark:text-[#F0E6D8]">
-                    {item.a}
+                  <div className="max-w-[95%] space-y-2 rounded-xl border border-[#E5C9A2] bg-white px-3 py-2 leading-relaxed text-[#2C2318] dark:border-[#5D4830] dark:bg-[#2A2218] dark:text-[#F0E6D8]">
+                    <p className="whitespace-pre-line">{item.a}</p>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(`${item.q}\n\n${item.a}`);
+                            setCopiedQaIdx(i);
+                            window.setTimeout(() => setCopiedQaIdx(null), 1600);
+                          } catch {
+                            // ignore
+                          }
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#E5C9A2] px-2 py-0.5 text-[10.5px] font-medium text-[#7A3F0B] hover:bg-[#FCF7ED] dark:border-[#5D4830] dark:text-[#E5B076] dark:hover:bg-white/5"
+                      >
+                        {copiedQaIdx === i ? (
+                          <Check className="h-3 w-3 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{copiedQaIdx === i ? 'Copié' : 'Copier'}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               ))}

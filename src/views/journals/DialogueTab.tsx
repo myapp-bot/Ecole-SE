@@ -3,7 +3,10 @@ import { BookOpen, Loader2, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react'
 import { formatFrenchDate, todayIso } from '../../lib/constants';
 import { apiUrl } from '../../lib/api';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { useBackOverlay } from '../../lib/backNavigation';
+import { AiContentActions } from '../../components/AiContentActions';
 import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
+import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../../lib/handoff';
 import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
 import type { TwoWayDialogue, VerseHandoff } from '../../lib/types';
@@ -24,6 +27,9 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
   const [aiError, setAiError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
+
+  useBackOverlay('dialogue-verse-picker', versePickerOpen, 80, () => setVersePickerOpen(false));
+  useBackOverlay('dialogue-form', showForm, 55, () => setShowForm(false));
 
   const [title, setTitle] = useState('');
   const [date, setDate] = useState(todayIso());
@@ -424,9 +430,18 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
             >
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="text-xs text-[#57534E] dark:text-[#A6A29A]">
-                    {formatFrenchDate(d.date)}
-                    {d.scriptureRef ? ` · ${d.scriptureRef}` : ''}
+                  <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#57534E] dark:text-[#A6A29A]">
+                    <span>{formatFrenchDate(d.date)}</span>
+                    {d.scriptureRef && (
+                      <button
+                        type="button"
+                        onClick={() => dispatchOpenBibleRef({ reference: d.scriptureRef! })}
+                        title={`Ouvrir ${d.scriptureRef} dans la Bible`}
+                        className="cursor-pointer font-semibold text-[var(--app-accent)] underline decoration-[var(--app-accent)]/40 underline-offset-2 hover:decoration-[var(--app-accent)]"
+                      >
+                        · {d.scriptureRef}
+                      </button>
+                    )}
                   </p>
                   <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA] mt-0.5">
                     {d.title}
@@ -520,11 +535,18 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
               </div>
 
               {d.aiReflection && (
-                <div className="pt-4 border-t border-[#ECE7DF] dark:border-[#262B33] bg-[#F7F4EE] dark:bg-[#14171C] rounded-lg p-4">
-                  <p className="text-xs font-medium text-[#57534E] dark:text-[#A6A29A] mb-2">
+                <div className="space-y-3 pt-4 border-t border-[#ECE7DF] dark:border-[#262B33] bg-[#F7F4EE] dark:bg-[#14171C] rounded-lg p-4">
+                  <p className="text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
                     Pistes d’organisation et de discernement proposées par l’IA (à soumettre à la Bible et à la prière)
                   </p>
                   <MarkdownText text={d.aiReflection} />
+                  <AiContentActions
+                    compact
+                    title={`Dialogue · ${d.title}`}
+                    sourceLabel="Dialogue à deux voies IA"
+                    content={d.aiReflection}
+                    excludeTargets={['dialogue']}
+                  />
                 </div>
               )}
             </article>
@@ -536,9 +558,10 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
         onClose={() => setVersePickerOpen(false)}
         title="Insérer un passage dans le dialogue"
         onSelect={(h) => {
+          const snippet = formatVerseInsertSnippet(h);
           setScriptureRef(h.reference.slice(0, 160));
           setPrayerPart((prev) =>
-            prev ? `${prev}\n\n« ${h.text} » (${h.reference})` : `« ${h.text} » (${h.reference})\n\n`
+            prev ? `${prev}\n\n${snippet}` : `${snippet}\n\n`
           );
         }}
       />

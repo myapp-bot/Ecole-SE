@@ -3,6 +3,7 @@ import type {
   BibleVerseAnnotation,
   BibleVersionMeta,
   BookMetadata,
+  DivineInstruction,
   GratitudeEntry,
   MeditationSession,
   PrayerRequest,
@@ -32,6 +33,7 @@ export interface FullExportPayload {
   goals: SpiritualGoal[];
   gratitude: GratitudeEntry[];
   dialogues: TwoWayDialogue[];
+  divineInstructions?: DivineInstruction[];
   prayers: PrayerRequest[];
   testimonies: Testimony[];
   books: BookMetadata[];
@@ -90,7 +92,19 @@ export function exportAllAsMarkdown(data: FullExportPayload) {
     lines.push('');
   }
 
-  lines.push(`## Journal de prière (${data.prayers.length})`);
+  if (data.divineInstructions && data.divineInstructions.length > 0) {
+    lines.push(`## Instructions & Directives divines (${data.divineInstructions.length})`);
+    for (const di of data.divineInstructions) {
+      lines.push(`### ${di.title} (${formatFrenchDate(di.date)} · ${di.status})`);
+      if (di.scriptureRef) lines.push(`*Appui biblique : ${di.scriptureRef}*`);
+      lines.push(di.instruction);
+      if (di.confirmation) lines.push(`**Confirmations :** ${di.confirmation}`);
+      if (di.obedienceSteps) lines.push(`**Pas d'obéissance :** ${di.obedienceSteps}`);
+      lines.push('');
+    }
+  }
+
+  lines.push(`## Prières & Intercession (${data.prayers.length})`);
   for (const p of data.prayers) {
     lines.push(`- **${p.title}** [${PRAYER_STATUS_LABELS[p.status]}] — ${p.category}`);
     if (p.description) lines.push(`  ${p.description}`);

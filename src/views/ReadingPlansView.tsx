@@ -26,6 +26,7 @@ import { BibleStudySheet, type BibleStudyData } from '../components/BibleStudySh
 import { SpeakButton } from '../components/SpeakButton';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { apiUrl } from '../lib/api';
+import { useBackOverlay } from '../lib/backNavigation';
 import {
   CANONICAL_BOOKS,
   loadBibleData,
@@ -120,6 +121,13 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
   const [activeStudyData, setActiveStudyData] = useState<BibleStudyData | null>(null);
   const [activeStudyLang, setActiveStudyLang] = useState<'fr' | 'mg' | 'en'>('fr');
   const [checkingAnswers, setCheckingAnswers] = useState(false);
+
+  useBackOverlay('plans-ai-wizard', showAiWizard, 75, () => setShowAiWizard(false));
+  useBackOverlay('plans-custom-modal', showCustomModal, 70, () => setShowCustomModal(false));
+  useBackOverlay('plans-study-day', Boolean(studyDay), 65, () => {
+    setPreviewAudioOpen(false);
+    setStudyDay(null);
+  });
 
   const cloudReady = syncMode === 'firebase' && canSyncReadingPlans(user?.uid);
 

@@ -28,6 +28,7 @@ import {
   formatDb,
   loadAudioBlob,
 } from '../lib/audio';
+import { useBackOverlay } from '../lib/backNavigation';
 import type { Affirmation, AmbientSoundId } from '../lib/types';
 
 interface AffirmationPlaylistsPanelProps {
@@ -57,6 +58,8 @@ export function AffirmationPlaylistsPanel({
     loadAffirmationPlaylists()
   );
   const [editing, setEditing] = useState<AffirmationPlaylist | null>(null);
+
+  useBackOverlay('affirmation-playlist-edit', Boolean(editing), 75, () => setEditing(null));
 
   // Continuous Player state
   const [activePlaylist, setActivePlaylist] = useState<AffirmationPlaylist | null>(null);

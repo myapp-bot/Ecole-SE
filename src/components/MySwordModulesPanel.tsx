@@ -82,6 +82,10 @@ export function MySwordModulesPanel({
   const [cmtEntries, setCmtEntries] = useState<MySwordCommentEntry[]>([]);
   const [cmtLoading, setCmtLoading] = useState(false);
 
+  const [listError, setListError] = useState<string | null>(null);
+  const onModulesChangedRef = useRef(onModulesChanged);
+  onModulesChangedRef.current = onModulesChanged;
+
   const dictModules = useMemo(
     () => modules.filter((m) => m.kind === 'dictionary'),
     [modules]
@@ -93,10 +97,11 @@ export function MySwordModulesPanel({
 
   const refreshModules = async () => {
     setLoadingList(true);
+    setListError(null);
     try {
       const list = await listMySwordModules();
       setModules(list);
-      onModulesChanged?.(list);
+      onModulesChangedRef.current?.(list);
       const firstDict = list.find((m) => m.kind === 'dictionary');
       const firstCmt = list.find((m) => m.kind === 'commentary');
       setActiveDictId((curr) =>
@@ -112,6 +117,10 @@ export function MySwordModulesPanel({
       if (!defaultSubTab && !firstDict && firstCmt) {
         setSubTab('commentary');
       }
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : 'Impossible de lire les modules locaux.'
+      );
     } finally {
       setLoadingList(false);
     }
@@ -142,15 +151,28 @@ export function MySwordModulesPanel({
       setWordHistory([]);
       return;
     }
+    let cancelled = false;
     setDictLoading(true);
     setWordHistory([]);
     loadMySwordEntries<MySwordDictEntry[]>(activeDictId)
       .then((list) => {
+        if (cancelled) return;
         const items = list || [];
         setDictEntries(items);
         setSelectedWord(items[0] || null);
       })
-      .finally(() => setDictLoading(false));
+      .catch(() => {
+        if (!cancelled) {
+          setDictEntries([]);
+          setSelectedWord(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDictLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeDictId]);
 
   // Load selected commentary entries
@@ -159,10 +181,21 @@ export function MySwordModulesPanel({
       setCmtEntries([]);
       return;
     }
+    let cancelled = false;
     setCmtLoading(true);
     loadMySwordEntries<MySwordCommentEntry[]>(activeCmtId)
-      .then((list) => setCmtEntries(list || []))
-      .finally(() => setCmtLoading(false));
+      .then((list) => {
+        if (!cancelled) setCmtEntries(list || []);
+      })
+      .catch(() => {
+        if (!cancelled) setCmtEntries([]);
+      })
+      .finally(() => {
+        if (!cancelled) setCmtLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [activeCmtId]);
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -344,7 +377,18 @@ export function MySwordModulesPanel({
       {loadingList ? (
         <div className="flex items-center justify-center gap-2 py-12 text-xs text-[var(--app-ink-muted)]">
           <Loader2 className="h-4 w-4 animate-spin text-[var(--app-accent)]" />
-          <span>Chargement des modules…</span>
+          <span>{t.common.loadingModules}</span>
+        </div>
+      ) : listError ? (
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-rose-300 bg-rose-50/70 p-4 text-center text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200">
+          <p>{listError}</p>
+          <button
+            type="button"
+            onClick={refreshModules}
+            className="cursor-pointer rounded-lg border border-current px-3 py-1.5 font-semibold"
+          >
+            {t.common.retry}
+          </button>
         </div>
       ) : subTab === 'dictionary' ? (
         <>
@@ -496,7 +540,7 @@ export function MySwordModulesPanel({
                       </div>
                       <div
                         onClick={handleRichTextClick}
-                        className="prose-sm max-w-none space-y-2 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h1]:font-serif [&_h1]:text-lg [&_h2]:font-serif [&_h2]:text-base [&_h3]:font-semibold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
+                        className="prose-sm max-w-none space-y-2 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h1]:font-serif [&_h1]:text-lg [&_h2]:font-serif [&_h2]:text-base [&_h3]:font-semibold [&_h4]:font-semibold [&_i]:italic [&_img]:my-2 [&_img]:max-h-72 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:border [&_img]:border-[var(--app-border)] [&_img]:object-contain [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-cmt]]:cursor-pointer [&_[data-ms-cmt]]:font-medium [&_[data-ms-cmt]]:text-blue-600 [&_[data-ms-cmt]]:underline [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
                         dangerouslySetInnerHTML={{
                           __html: sanitizeMySwordHtml(selectedWord.data),
                         }}
@@ -595,7 +639,7 @@ export function MySwordModulesPanel({
                     </p>
                     <div
                       onClick={handleRichTextClick}
-                      className="max-w-none space-y-1.5 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h4]:font-semibold [&_i]:italic [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
+                      className="max-w-none space-y-1.5 text-sm leading-relaxed text-[var(--app-ink)] [&_b]:font-bold [&_h4]:font-semibold [&_i]:italic [&_img]:my-2 [&_img]:max-h-72 [&_img]:max-w-full [&_img]:rounded-lg [&_img]:border [&_img]:border-[var(--app-border)] [&_img]:object-contain [&_strong]:font-bold [&_ul]:list-disc [&_ul]:pl-5 [&_[data-ms-bible]]:cursor-pointer [&_[data-ms-bible]]:font-medium [&_[data-ms-bible]]:text-[var(--app-accent)] [&_[data-ms-bible]]:underline [&_[data-ms-bible]]:decoration-[var(--app-accent)]/40 [&_[data-ms-bible]]:underline-offset-2 [&_[data-ms-cmt]]:cursor-pointer [&_[data-ms-cmt]]:font-medium [&_[data-ms-cmt]]:text-blue-600 [&_[data-ms-cmt]]:underline [&_[data-ms-dict]]:cursor-pointer [&_[data-ms-dict]]:font-semibold [&_[data-ms-dict]]:text-[var(--app-gold)] [&_[data-ms-dict]]:underline [&_[data-ms-dict]]:underline-offset-2"
                       dangerouslySetInnerHTML={{
                         __html: sanitizeMySwordHtml(cmt.data),
                       }}

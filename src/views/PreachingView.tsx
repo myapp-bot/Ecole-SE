@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Download,
+  Headphones,
   Lightbulb,
   Loader2,
   Mic,
@@ -11,18 +12,31 @@ import {
   Save,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
+import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import {
   FormattedNoteToolbar,
   TypographyPopoverButton,
 } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { apiUrl } from '../lib/api';
+import { apiUrl, formatClientAiError } from '../lib/api';
+import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../lib/handoff';
+import { useBackOverlay } from '../lib/backNavigation';
 import { generateDocId, SERMON_AI_TASKS, SERMON_STATUS_LABELS, todayIso } from '../lib/constants';
 import { PulpitMode } from './PulpitMode';
-import type { Sermon, SermonAiTask, SermonPoint, SermonStatus, VerseHandoff } from '../lib/types';
+import type {
+  Sermon,
+  SermonAiTask,
+  SermonNote,
+  SermonPoint,
+  SermonStatus,
+  SermonTransferPayload,
+  VerseHandoff,
+} from '../lib/types';
 
 function parsePoints(raw?: string): SermonPoint[] {
   if (!raw?.trim()) return [];
@@ -49,6 +63,8 @@ function emptyPoint(): SermonPoint {
 interface PreachingViewProps {
   pendingVerse?: VerseHandoff | null;
   onConsumePendingVerse?: () => void;
+  pendingSermonTransfer?: SermonTransferPayload | null;
+  onConsumePendingSermonTransfer?: () => void;
 }
 
 function emptyDraft(): Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> {
@@ -74,9 +90,16 @@ function emptyDraft(): Omit<Sermon, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'
   };
 }
 
-export function PreachingView({ pendingVerse, onConsumePendingVerse }: PreachingViewProps) {
+export function PreachingView({
+  pendingVerse,
+  onConsumePendingVerse,
+  pendingSermonTransfer,
+  onConsumePendingSermonTransfer,
+}: PreachingViewProps) {
+  const { language } = useLanguage();
   const {
     sermons,
+    sermonNotes,
     saveSermon,
     updateSermonStatus,
     updateSermonAiSuggestions,
@@ -90,10 +113,18 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
   const [points, setPoints] = useState<SermonPoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [pulpitOpen, setPulpitOpen] = useState(false);
+  const [importNoteOpen, setImportNoteOpen] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
   const [versePickerPointId, setVersePickerPointId] = useState<string | null>(null);
   const [devPreview, setDevPreview] = useState(false);
   const devRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useBackOverlay('preaching-pulpit', pulpitOpen, 95, () => setPulpitOpen(false));
+  useBackOverlay('preaching-import-note', importNoteOpen, 75, () => setImportNoteOpen(false));
+  useBackOverlay('preaching-verse-picker', versePickerOpen, 80, () => {
+    setVersePickerOpen(false);
+    setVersePickerPointId(null);
+  });
 
   const kpis = useMemo(() => {
     const total = sermons.length;
@@ -116,10 +147,37 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
   const [aiQuestion, setAiQuestion] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
 
+  const applyTransferPayload = (payload: SermonTransferPayload) => {
+    const importedPoints = parsePoints(payload.structuredPoints).map((pt) => ({
+      ...pt,
+      id: generateDocId('pt'),
+    }));
+    setSelectedId(null);
+    setPoints(importedPoints);
+    setDraft({
+      ...emptyDraft(),
+      title: payload.title || 'Prédication importée',
+      series: payload.series || '',
+      location: payload.church || '',
+      scriptureRef: payload.scriptureRef || '',
+      centralIdea: payload.centralIdea || '',
+      introduction: payload.introduction || '',
+      development: payload.development || '',
+      illustrations: payload.illustrations || '',
+      applications: payload.applications || '',
+      conclusion: payload.conclusion || '',
+      pulpitNotes:
+        payload.pulpitNotes ||
+        (payload.speaker ? `Note source : ${payload.speaker}` : ''),
+      structuredPoints: JSON.stringify(importedPoints),
+    });
+  };
+
   // Consume Bible handoff into a new or current sermon
   useEffect(() => {
     if (!pendingVerse) return;
     setSelectedId(null);
+    setPoints([]);
     setDraft({
       ...emptyDraft(),
       title: `Méditation sur ${pendingVerse.reference}`,
@@ -129,6 +187,44 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
     showToast(`Passage ${pendingVerse.reference} importé dans l'atelier.`);
     onConsumePendingVerse?.();
   }, [pendingVerse, onConsumePendingVerse, showToast]);
+
+  // Consume transfer from SermonNotesView
+  useEffect(() => {
+    if (!pendingSermonTransfer) return;
+    applyTransferPayload(pendingSermonTransfer);
+    showToast(`Note « ${pendingSermonTransfer.title} » transférée dans l’atelier.`);
+    onConsumePendingSermonTransfer?.();
+  }, [pendingSermonTransfer, onConsumePendingSermonTransfer, showToast]);
+
+  const handleImportSavedSermonNote = (note: SermonNote) => {
+    const devSections = [note.notes?.trim(), note.aiSummary?.trim()].filter(Boolean).join('\n\n');
+    const pulpitSections = [
+      note.speaker
+        ? `Inspiré des notes de : ${note.speaker}${note.church ? ` (${note.church})` : ''}`
+        : '',
+      note.personalWord?.trim() ? `Parole personnelle reçue :\n${note.personalWord.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    applyTransferPayload({
+      title: note.title,
+      speaker: note.speaker,
+      church: note.church,
+      series: note.series,
+      scriptureRef: note.scriptureRef,
+      centralIdea: note.centralIdea,
+      introduction: note.introduction,
+      development: devSections,
+      structuredPoints: note.structuredPoints,
+      illustrations: note.illustrations,
+      applications: note.applications,
+      conclusion: note.conclusion,
+      pulpitNotes: pulpitSections,
+    });
+    setImportNoteOpen(false);
+    showToast(`Note « ${note.title} » importée dans la prédication.`);
+  };
 
   const filtered = sermons.filter((s) =>
     statusFilter === 'all' ? true : s.status === statusFilter
@@ -244,7 +340,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
       }
       showToast('Proposition IA prête à relire et vérifier.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erreur lors de la génération IA.');
+      showToast(formatClientAiError(err, language));
     } finally {
       setAiLoading(false);
     }
@@ -308,6 +404,14 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
           >
             <Plus className="h-3.5 w-3.5" />
             Nouveau
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportNoteOpen(true)}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:bg-[var(--app-surface-muted)]"
+          >
+            <Headphones className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            Importer note ({sermonNotes.length})
           </button>
           <button
             type="button"
@@ -514,8 +618,19 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="text-xs">
-              <span className="text-[#6B655D] dark:text-[#A39E96]">Référence biblique principale</span>
+            <div className="text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#6B655D] dark:text-[#A39E96]">Référence biblique principale</span>
+                {draft.scriptureRef?.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => dispatchOpenBibleRef({ reference: draft.scriptureRef!.split('·')[0].trim() })}
+                    className="cursor-pointer font-semibold text-[var(--app-accent)] hover:underline"
+                  >
+                    Ouvrir dans la Bible
+                  </button>
+                )}
+              </div>
               <input
                 type="text"
                 value={draft.scriptureRef || ''}
@@ -523,7 +638,7 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
                 placeholder="Ex: Jean 15:1-8"
                 className="mt-1 w-full rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-3 py-2 text-sm dark:border-[#303640] dark:bg-[#111316]"
               />
-            </label>
+            </div>
             <label className="text-xs">
               <span className="text-[#6B655D] dark:text-[#A39E96]">Idée centrale (en une phrase)</span>
               <input
@@ -893,6 +1008,13 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
                     + Applications
                   </button>
                 </div>
+                <AiContentActions
+                  compact
+                  title={draft.title.trim() || draft.scriptureRef || 'Pistes de prédication IA'}
+                  sourceLabel="Atelier de prédication IA"
+                  content={draft.aiSuggestions}
+                  excludeTargets={['preaching']}
+                />
               </div>
             )}
           </aside>
@@ -901,6 +1023,65 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
 
       {pulpitOpen && (
         <PulpitMode sermon={pulpitSermon} onClose={() => setPulpitOpen(false)} />
+      )}
+      {importNoteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-3 sm:items-center"
+          onClick={() => setImportNoteOpen(false)}
+        >
+          <div
+            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--app-border)] px-4 py-3">
+              <div>
+                <h3 className="font-serif text-lg font-semibold text-[var(--app-ink)]">
+                  Importer une note de sermon
+                </h3>
+                <p className="text-[11px] text-[var(--app-ink-muted)]">
+                  Choisissez une note classique ou structurée pour démarrer cette prédication.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImportNoteOpen(false)}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-4">
+              {sermonNotes.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[var(--app-ink-muted)]">
+                  Aucune note de sermon enregistrée pour le moment.
+                </p>
+              ) : (
+                sermonNotes.map((sn) => (
+                  <button
+                    key={sn.id}
+                    type="button"
+                    onClick={() => handleImportSavedSermonNote(sn)}
+                    className="w-full cursor-pointer rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-left transition hover:border-[var(--app-accent)]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">
+                        {sn.title}
+                      </p>
+                      {sn.noteType === 'structured' && (
+                        <span className="shrink-0 rounded bg-[var(--app-accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--app-accent)]">
+                          Structurée
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 truncate text-[11px] text-[var(--app-ink-muted)]">
+                      {[sn.speaker, sn.scriptureRef, sn.date].filter(Boolean).join(' · ')}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
       <BibleVersePickerModal
         open={versePickerOpen}
@@ -921,12 +1102,13 @@ export function PreachingView({ pendingVerse, onConsumePendingVerse }: Preaching
             });
             setVersePickerPointId(null);
           } else {
+            const snippet = formatVerseInsertSnippet(h);
             setDraft((prev) => ({
               ...prev,
               scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
               scriptureText: prev.scriptureText
-                ? `${prev.scriptureText}\n\n${h.reference} — ${h.text}`
-                : `${h.reference} — ${h.text}`,
+                ? `${prev.scriptureText}\n\n${snippet}`
+                : snippet,
             }));
           }
         }}

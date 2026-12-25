@@ -31,8 +31,12 @@ export function MediaLibraryView() {
   const {
     categories,
     customCategories,
+    hiddenDefaults: hiddenMediaCategories,
+    labelOverrides: mediaCategoryOverrides,
     addCategory,
+    renameCategory,
     removeCategory,
+    restoreDefaults: restoreMediaCategories,
   } = useSectionCategories('mediaLibrary', DEFAULT_MEDIA_CATEGORIES);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -373,7 +377,11 @@ export function MediaLibraryView() {
               categories={categories}
               customCategories={customCategories}
               onAddCategory={addCategory}
+              onRenameCategory={renameCategory}
               onRemoveCustomCategory={removeCategory}
+              onRestoreDefaults={restoreMediaCategories}
+              hasHiddenDefaults={hiddenMediaCategories.length > 0}
+              labelOverrides={mediaCategoryOverrides}
               selectClassName="min-h-[34px] min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 text-xs text-[var(--app-ink)]"
             />
           </div>

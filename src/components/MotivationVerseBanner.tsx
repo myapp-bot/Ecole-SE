@@ -40,11 +40,11 @@ export function MotivationVerseBanner({ onConfigure }: MotivationVerseBannerProp
           >
             {[...prefs.verses, ...prefs.verses].map((v, i) => (
               <span key={`${v.id}-${i}`} className="inline-flex items-baseline gap-1.5">
-                <span className="font-serif text-[13px] italic text-[var(--app-ink)]">
+                <span className="font-serif text-[13px] font-bold italic text-[var(--app-ink)]">
                   « {v.text} »
                 </span>
                 {v.reference && (
-                  <span className="font-sans text-[11px] font-medium text-[var(--app-gold)]">
+                  <span className="font-sans text-[11px] font-bold text-[var(--app-gold)]">
                     — {v.reference}
                   </span>
                 )}
@@ -54,10 +54,10 @@ export function MotivationVerseBanner({ onConfigure }: MotivationVerseBannerProp
         </div>
       ) : (
         <div className="min-w-0 flex-1">
-          <p className="truncate font-serif text-[13px] italic text-[var(--app-ink)] sm:text-[13.5px]">
+          <p className="truncate font-serif text-[13px] font-bold italic text-[var(--app-ink)] sm:text-[13.5px]">
             « {current.text} »{' '}
             {current.reference && (
-              <span className="font-sans text-[11px] font-semibold not-italic text-[var(--app-gold)]">
+              <span className="font-sans text-[11px] font-bold not-italic text-[var(--app-gold)]">
                 — {current.reference}
               </span>
             )}

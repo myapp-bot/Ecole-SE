@@ -34,6 +34,18 @@ export function meditationImageKey(id: string): string {
   return `med_img_${id}`;
 }
 
+export function dashboardHeroImageKey(): string {
+  return 'dashboard_hero_bg';
+}
+
+export function bookAnalysisImageKey(analysisId: string): string {
+  return `analysis_img_${analysisId}`;
+}
+
+export function bookCoverImageKey(bookId: string): string {
+  return `book_cover_${bookId}`;
+}
+
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(MEDIA_DB_NAME, MEDIA_DB_VERSION);

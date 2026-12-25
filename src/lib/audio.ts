@@ -234,7 +234,7 @@ export class AudioRecorderController {
     }
 
     this.mimeType = pickSupportedAudioMimeType();
-    const safeBitrate = Math.max(64000, Math.min(256000, bitrateBps || 128000));
+    const safeBitrate = Math.max(24000, Math.min(256000, bitrateBps || 128000));
     const recOptions: MediaRecorderOptions = { audioBitsPerSecond: safeBitrate };
     if (this.mimeType) recOptions.mimeType = this.mimeType;
 

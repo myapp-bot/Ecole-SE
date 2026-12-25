@@ -162,8 +162,10 @@ const ANALYSIS_TASK_PROMPTS: Record<z.infer<typeof bookAnalysisSchema>['kind'], 
   practical: 'Propose des leçons pratiques, concrètes et applicables dans la vie quotidienne chrétienne à partir de cet extrait.',
   study_plan: 'Élabore un plan d’étude personnel sur 5 à 7 jours (objectif quotidien, lecture/question, temps de réflexion/prière).',
   comparison: 'Compare les deux extraits fournis : points communs, nuances, tensions éventuelles et complémentarité spirituelle.',
-  infographic: 'Génère le contenu structuré pour une infographie textuelle en 3 sections clés (problématique, concept central, fruits/résultats spirituels).',
-  mindmap: 'Construis une carte mentale textuelle hiérarchisée (nœud central, branches principales et sous-branches) pour synthétiser visuellement ce passage.',
+  infographic:
+    'Génère une infographie textuelle très aérée et hiérarchisée en Markdown strict (AUCUN pavé de texte compact). Structure obligatoirement en 3 sections distinctes séparées par des lignes vides : `## 1. Problématique`, `## 2. Concept central`, `## 3. Fruits & résultats spirituels`. Sous chaque titre `##`, mets une phrase-choc d’accroche en **gras**, puis 3 à 4 puces courtes (`- **Mot-clé** : explication concise en 1 ligne`). Termine par une section `## À retenir` avec 1 phrase mémorisable.',
+  mindmap:
+    'Construis une carte mentale textuelle clairement hiérarchisée en Markdown strict (AUCUN paragraphe dense). Utilise un titre `## Nœud central : [Titre]`, puis 4 à 5 branches principales en listes de niveau 1 (`- **Branche**`), et pour chaque branche 2 à 3 sous-branches indentées de 2 espaces (`  - sous-idée concise`). Chaque nœud doit rester court (3 à 10 mots maximum).',
   quiz: 'Crée un quiz biblique et analytique de 4 questions à choix multiples (avec les bonnes réponses expliquées) basé sur les concepts clés de l’ouvrage.',
 };
 
@@ -195,6 +197,15 @@ function formatApiError(err: unknown): { status: number; message: string } {
 
 async function createApp() {
   const app = express();
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    return next();
+  });
   app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/health', (_req, res) => {

@@ -20,8 +20,12 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
   const {
     categories: prayerCategories,
     customCategories: customPrayerCategories,
+    hiddenDefaults: hiddenPrayerCategories,
+    labelOverrides: prayerCategoryOverrides,
     addCategory: addPrayerCategory,
+    renameCategory: renamePrayerCategory,
     removeCategory: removePrayerCategory,
+    restoreDefaults: restorePrayerCategories,
   } = useSectionCategories('prayers', PRAYER_CATEGORIES);
 
   const [statusFilter, setStatusFilter] = useState<'all' | PrayerStatus>('all');
@@ -193,7 +197,11 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
                 categories={prayerCategories}
                 customCategories={customPrayerCategories}
                 onAddCategory={addPrayerCategory}
+                onRenameCategory={renamePrayerCategory}
                 onRemoveCustomCategory={removePrayerCategory}
+                onRestoreDefaults={restorePrayerCategories}
+                hasHiddenDefaults={hiddenPrayerCategories.length > 0}
+                labelOverrides={prayerCategoryOverrides}
                 selectClassName="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2 text-sm dark:border-[#2A2F38] dark:bg-[#111316]"
               />
             </div>

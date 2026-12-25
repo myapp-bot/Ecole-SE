@@ -266,15 +266,35 @@
 
 .reading-prose img {
   max-width: 100%;
+  max-height: 60vh;
+  width: auto;
   height: auto;
   border-radius: 0.5rem;
-  margin: 1.25em auto;
+  margin: 1em auto;
   display: block;
+  break-inside: avoid;
 }
 
-.reading-prose a {
+.reading-prose h1,
+.reading-prose h2,
+.reading-prose h3,
+.reading-prose blockquote {
+  break-inside: avoid;
+}
+
+.reading-prose a,
+.reading-prose [data-epub-href] {
   text-decoration: underline;
   text-underline-offset: 3px;
+}
+
+.reading-prose [data-epub-href] {
+  color: var(--app-accent);
+  cursor: pointer;
+}
+
+.reading-prose [data-epub-href]:hover {
+  opacity: 0.78;
 }
 
 .reading-prose mark.user-highlight-amber {

@@ -14,6 +14,7 @@ export interface MySwordModuleMeta {
   entryCount: number;
   importedAt: number;
   sizeBytes: number;
+  hasImages?: boolean;
 }
 
 export interface MySwordDictEntry {
@@ -177,6 +178,250 @@ function escapeAttr(val: string): string {
     .replace(/>/g, '&gt;');
 }
 
+const SAFE_IMG_SRC_RE =
+  /^(?:data:image\/(?:png|jpe?g|gif|webp|bmp|svg\+xml|x-png|pjpeg|avif)(?:;[^;,]+)*;base64,[A-Za-z0-9+/=_-]+|https?:\/\/[^\s"'<>]+)$/i;
+
+export function normalizeImageSrc(rawSrc: string): string {
+  const trimmed = (rawSrc || '').trim();
+  if (/^data:image\//i.test(trimmed)) {
+    return trimmed.replace(/\s+/g, '');
+  }
+  return trimmed;
+}
+
+export function isSafeImageSrc(rawSrc: string): boolean {
+  return SAFE_IMG_SRC_RE.test(normalizeImageSrc(rawSrc));
+}
+
+let imgHookInstalled = false;
+function ensureImageSanitizerHook() {
+  if (imgHookInstalled) return;
+  imgHookInstalled = true;
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'IMG') {
+      const normalized = normalizeImageSrc(node.getAttribute('src') || '');
+      if (!SAFE_IMG_SRC_RE.test(normalized)) {
+        node.removeAttribute('src');
+        node.parentNode?.removeChild(node);
+      } else {
+        node.setAttribute('src', normalized);
+        if (/^data:/i.test(normalized)) {
+          node.removeAttribute('loading');
+        } else {
+          node.setAttribute('loading', 'lazy');
+        }
+      }
+    }
+  });
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const chunk = 0x2000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const slice = bytes.subarray(i, i + chunk);
+    let s = '';
+    for (let j = 0; j < slice.length; j += 1) {
+      s += String.fromCharCode(slice[j]);
+    }
+    parts.push(s);
+  }
+  return btoa(parts.join(''));
+}
+
+function sniffImageMime(bytes: Uint8Array, nameHint = ''): string | null {
+  if (bytes.length >= 4) {
+    if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+    if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)
+      return 'image/png';
+    if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+    if (
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes.length >= 12 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    ) {
+      return 'image/webp';
+    }
+    if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp';
+  }
+  const lower = nameHint.toLowerCase();
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  return null;
+}
+
+function registerImageKeyVariants(map: Map<string, string>, rawKey: string, dataUrl: string) {
+  let clean = rawKey.replace(/\\/g, '/').trim();
+  try {
+    if (clean.includes('%')) clean = decodeURIComponent(clean);
+  } catch {
+    // ignore malformed encoding
+  }
+  const lower = clean.toLowerCase().replace(/^file:\/+/i, '').replace(/^\.?\//, '');
+  if (!lower) return;
+  const base = lower.split('/').pop() || lower;
+  const noExt = base.replace(/\.[^.]+$/, '');
+  const alnum = noExt.replace(/[^a-z0-9]/g, '');
+
+  map.set(lower, dataUrl);
+  map.set(base, dataUrl);
+  if (noExt) map.set(noExt, dataUrl);
+  if (alnum && alnum.length >= 2) map.set(`__alnum__${alnum}`, dataUrl);
+}
+
+function lookupImageMap(map: Map<string, string>, rawSrc: string): string | undefined {
+  let clean = rawSrc.replace(/\\/g, '/').trim();
+  try {
+    if (clean.includes('%')) clean = decodeURIComponent(clean);
+  } catch {
+    // ignore
+  }
+  const lower = clean
+    .toLowerCase()
+    .replace(/^file:\/+/i, '')
+    .replace(/^\.?\//, '')
+    .split(/[?#]/)[0];
+  const base = lower.split('/').pop() || lower;
+  const noExt = base.replace(/\.[^.]+$/, '');
+  const alnum = noExt.replace(/[^a-z0-9]/g, '');
+
+  return (
+    map.get(lower) ||
+    map.get(base) ||
+    map.get(noExt) ||
+    (alnum ? map.get(`__alnum__${alnum}`) : undefined)
+  );
+}
+
+function decodeCellToString(val: unknown, imageMap?: Map<string, string>): string {
+  if (val == null) return '';
+  if (val instanceof Uint8Array) {
+    const mime = sniffImageMime(val);
+    if (mime) {
+      return `<img src="data:${mime};base64,${uint8ToBase64(val)}" alt="Illustration biblique" />`;
+    }
+    return new TextDecoder('utf-8', { fatal: false }).decode(val).trim();
+  }
+  let s = String(val).trim();
+  if (/<img\b/i.test(s)) {
+    s = s.replace(
+      /(<img\b[^>]*?\bsrc\s*=\s*)(?:(["'])([^"']+)\2|([^\s"'=<>`]+))([^>]*>)/gi,
+      (full, prefix: string, quote: string | undefined, qSrc: string | undefined, uSrc: string | undefined, suffix: string) => {
+        const rawSrc = (qSrc ?? uSrc ?? '').trim();
+        if (!rawSrc) return full;
+        if (/^data:image\//i.test(rawSrc)) {
+          return `${prefix}"${normalizeImageSrc(rawSrc)}"${suffix}`;
+        }
+        if (/^https?:\/\//i.test(rawSrc)) {
+          return quote ? full : `${prefix}"${rawSrc}"${suffix}`;
+        }
+        if (imageMap && imageMap.size > 0) {
+          const resolved = lookupImageMap(imageMap, rawSrc);
+          if (resolved) {
+            return `${prefix}"${resolved}"${suffix}`;
+          }
+        }
+        return full;
+      }
+    );
+  }
+  return s;
+}
+
+const SKIP_IMAGE_SCAN_TABLES = new Set([
+  'details',
+  'info',
+  'metadata',
+  'bible',
+  'commentary',
+  'commentaries',
+  'comments',
+  'comment',
+  'dictionary',
+  'entries',
+  'lexicon',
+  'topics',
+  'sqlite_sequence',
+  'sqlite_stat1',
+]);
+
+function buildEmbeddedImageMap(db: Database, tables: string[]): Map<string, string> {
+  const map = new Map<string, string>();
+  // Prioritize named image tables first, then inspect any remaining auxiliary tables
+  const namedTables = tables.filter((t) =>
+    /(image|picture|pic|media|resource|blob|photo|graphic|figure|file|illustrat)/i.test(t)
+  );
+  const otherTables = tables.filter(
+    (t) => !namedTables.includes(t) && !SKIP_IMAGE_SCAN_TABLES.has(t.toLowerCase())
+  );
+  const candidates = [...namedTables, ...otherTables];
+
+  for (const table of candidates) {
+    const safe = table.replace(/"/g, '""');
+    const cols = getColumnNames(db, table);
+    if (cols.length === 0) continue;
+    let nameCol = pickColumn(cols, ['Name', 'FileName', 'Filename', 'Key', 'ID', 'Id', 'Path', 'Title', 'ImgName']);
+    let dataCol = pickColumn(cols, ['Data', 'Image', 'Picture', 'Pic', 'Content', 'Blob', 'Bytes', 'File', 'Value', 'ImgData']);
+
+    if (!nameCol || !dataCol) {
+      // Fallback: inspect up to 5 sample rows to infer BLOB column and key column
+      try {
+        const probe = db.exec(`SELECT * FROM "${safe}" LIMIT 5`);
+        if (probe[0] && probe[0].values.length > 0) {
+          const pCols = probe[0].columns;
+          for (let ci = 0; ci < pCols.length; ci += 1) {
+            const hasBlob = probe[0].values.some(
+              (r) => r[ci] instanceof Uint8Array && (r[ci] as Uint8Array).length > 16
+            );
+            const hasName = probe[0].values.some(
+              (r) => typeof r[ci] === 'string' && String(r[ci]).trim().length > 0
+            );
+            if (!dataCol && hasBlob) dataCol = pCols[ci];
+            else if (!nameCol && hasName) nameCol = pCols[ci];
+          }
+          if (!nameCol && dataCol) {
+            const fallbackCol = pCols.find((c) => c !== dataCol);
+            if (fallbackCol) nameCol = fallbackCol;
+          }
+        }
+      } catch {
+        // ignore probe error
+      }
+    }
+
+    if (!nameCol || !dataCol) continue;
+    try {
+      const stmt = db.prepare(
+        `SELECT "${nameCol.replace(/"/g, '""')}", "${dataCol.replace(/"/g, '""')}" FROM "${safe}"`
+      );
+      while (stmt.step()) {
+        const row = stmt.get();
+        const rawName = row[0] != null ? String(row[0]).trim() : '';
+        const rawData = row[1];
+        if (!rawName || !(rawData instanceof Uint8Array) || rawData.length === 0) continue;
+        const mime = sniffImageMime(rawData, rawName);
+        if (!mime) continue;
+        const dataUrl = `data:${mime};base64,${uint8ToBase64(rawData)}`;
+        registerImageKeyVariants(map, rawName, dataUrl);
+      }
+      stmt.free();
+    } catch {
+      // skip unreadable auxiliary table
+    }
+  }
+  return map;
+}
+
 function cleanRawMySwordMarkup(raw: string): string {
   // Replace MySword bracket tags / line breaks into clean HTML before sanitization
   let s = raw
@@ -200,6 +445,16 @@ function cleanRawMySwordMarkup(raw: string): string {
       `<span data-ms-bible="${b}.${c}.${v}">${label}</span>`
   );
 
+  // Convert internal MySword commentary cross-references (#c...) into interactive spans
+  s = s.replace(
+    /<a\b[^>]*href=["']#c([^"'<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_, rawRef: string, label: string) => {
+      const cleaned = rawRef.replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!cleaned) return label;
+      return `<span data-ms-cmt="${escapeAttr(cleaned)}">${label}</span>`;
+    }
+  );
+
   // Convert internal MySword dictionary cross-references (#dTerm) into safe interactive spans
   s = s.replace(
     /<a\b[^>]*href=["']#d([^"'<>]+)["'][^>]*>([\s\S]*?)<\/a>/gi,
@@ -210,14 +465,53 @@ function cleanRawMySwordMarkup(raw: string): string {
     }
   );
 
+  // Also convert bare inline xref links (<a ...>xref-2</a>) to clickable spans when href is relative/empty
+  s = s.replace(
+    /<a\b[^>]*href=["'](?:#|b)(\d{1,2})\.(\d{1,3})\.(\d{1,3})(?:-[\d.]+)?["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (_, b: string, c: string, v: string, label: string) =>
+      `<span data-ms-bible="${b}.${c}.${v}">${label}</span>`
+  );
+
   // Convert bare newlines to <br> if entry looks like plain text
-  if (!/<(p|br|div|h[1-6]|li|ul|ol)\b/i.test(s) && s.includes('\n')) {
+  if (!/<(p|br|div|h[1-6]|li|ul|ol|img)\b/i.test(s) && s.includes('\n')) {
     s = s.replace(/\n/g, '<br/>');
   }
   return s;
 }
 
+const IMG_SRC_EXTRACT_RE =
+  /<img\b[^>]*?\bsrc\s*=\s*(?:["']([^"']+)["']|([^\s"'=<>`]+))[^>]*>/gi;
+
+export function hasImageMarkup(raw: string): boolean {
+  return extractDataImageSrcs(raw, 1).length > 0;
+}
+
+export function extractDataImageSrcs(raw: string, max = 6): string[] {
+  const out: string[] = [];
+  const regex = new RegExp(IMG_SRC_EXTRACT_RE.source, 'gi');
+  let match: RegExpExecArray | null = regex.exec(raw || '');
+  while (match !== null && out.length < max) {
+    const candidate = normalizeImageSrc(match[1] ?? match[2] ?? '');
+    if (candidate && SAFE_IMG_SRC_RE.test(candidate) && !out.includes(candidate)) {
+      out.push(candidate);
+    }
+    match = regex.exec(raw || '');
+  }
+  return out;
+}
+
+export function stripImagesFromHtml(raw: string): string {
+  return (raw || '').replace(/<img\b[^>]*>/gi, '').trim();
+}
+
+export function isLikelyPictureModule(meta: MySwordModuleMeta): boolean {
+  if (meta.hasImages) return true;
+  const hay = `${meta.title} ${meta.fileName} ${meta.abbreviation}`.toLowerCase();
+  return /(picture|image|illustrat|photo|atlas|map)/.test(hay);
+}
+
 export function sanitizeMySwordHtml(raw: string): string {
+  ensureImageSanitizerHook();
   const prepared = cleanRawMySwordMarkup(raw || '');
   return DOMPurify.sanitize(prepared, {
     ALLOWED_TAGS: [
@@ -247,8 +541,10 @@ export function sanitizeMySwordHtml(raw: string): string {
       'tr',
       'th',
       'td',
+      'img',
     ],
-    ALLOWED_ATTR: ['data-ms-bible', 'data-ms-dict'],
+    ALLOWED_ATTR: ['data-ms-bible', 'data-ms-dict', 'data-ms-cmt', 'src', 'alt', 'title', 'loading'],
+    ALLOW_DATA_ATTR: false,
   });
 }
 
@@ -323,7 +619,8 @@ export async function importMySwordBytes(
     const finalDescription = options?.overrideDescription ?? details.description;
 
     const dictTable = findTable(tables, ['Dictionary', 'Entries', 'Lexicon', 'Topics']);
-    const cmtTable = findTable(tables, ['Bible', 'Commentary', 'Commentaries']);
+    const cmtTable = findTable(tables, ['Bible', 'Commentary', 'Commentaries', 'Comments', 'Comment']);
+    const imageMap = buildEmbeddedImageMap(db, tables);
 
     let detectedKind: MySwordModuleKind | null = null;
     if (lowerFile.includes('.cmt')) {
@@ -365,11 +662,13 @@ export async function importMySwordBytes(
       const safeData = dataCol.replace(/"/g, '""');
       const stmt = db.prepare(`SELECT "${safeWord}", "${safeData}" FROM "${safe}"`);
       const entries: MySwordDictEntry[] = [];
+      let foundImages = false;
       while (stmt.step()) {
         const row = stmt.get();
         const w = row[0] != null ? String(row[0]).trim() : '';
-        const d = row[1] != null ? String(row[1]).trim() : '';
+        const d = decodeCellToString(row[1], imageMap);
         if (!w || !d) continue;
+        if (!foundImages && hasImageMarkup(d)) foundImages = true;
         entries.push({ word: w, wordNorm: normalizeWord(w), data: d });
       }
       stmt.free();
@@ -390,6 +689,7 @@ export async function importMySwordBytes(
         entryCount: entries.length,
         importedAt: Date.now(),
         sizeBytes,
+        hasImages: foundImages,
       };
       await saveModule(meta, entries);
       return meta;
@@ -416,14 +716,16 @@ export async function importMySwordBytes(
 
       const stmt = db.prepare(`SELECT ${selectCols} FROM "${safe}"`);
       const entries: MySwordCommentEntry[] = [];
+      let foundImages = false;
       while (stmt.step()) {
         const row = stmt.get();
         const bRaw = Number(row[0]);
         const cRaw = Number(row[1]);
         const vFrom = Number(row[2]);
         const vTo = Number(row[3]);
-        const d = row[4] != null ? String(row[4]).trim() : '';
+        const d = decodeCellToString(row[4], imageMap);
         if (!Number.isFinite(bRaw) || !Number.isFinite(cRaw) || !d) continue;
+        if (!foundImages && hasImageMarkup(d)) foundImages = true;
         // Support MySword 1..66 (and fallback if already 10..730 multiple)
         const bookNumber = bRaw >= 1 && bRaw <= 66 ? mySwordBookToCanonical(bRaw) : bRaw;
         const f = Number.isFinite(vFrom) ? Math.max(0, Math.round(vFrom)) : 0;
@@ -452,6 +754,7 @@ export async function importMySwordBytes(
         entryCount: entries.length,
         importedAt: Date.now(),
         sizeBytes,
+        hasImages: foundImages,
       };
       await saveModule(meta, entries);
       return meta;

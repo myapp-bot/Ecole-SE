@@ -4,6 +4,8 @@ import {
   Clock,
   Download,
   Flag,
+  Layers,
+  Lightbulb,
   Loader2,
   Mic,
   Pause,
@@ -11,6 +13,7 @@ import {
   Plus,
   Save,
   Search,
+  Send,
   Sparkles,
   Square,
   Trash2,
@@ -19,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { AbLoopBar } from '../components/AbLoopBar';
+import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { CategorySelect } from '../components/CategorySelect';
 import {
@@ -26,9 +30,11 @@ import {
   TypographyPopoverButton,
 } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { useLanguage } from '../context/LanguageContext';
 import { useSectionCategories } from '../lib/customCategories';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { apiUrl } from '../lib/api';
+import { apiUrl, formatClientAiError } from '../lib/api';
+import { useBackOverlay } from '../lib/backNavigation';
 import {
   applyNaturalPlayback,
   AudioGainBooster,
@@ -46,9 +52,16 @@ import {
   SERMON_NOTE_CATEGORIES,
   todayIso,
 } from '../lib/constants';
-import type { SermonNote } from '../lib/types';
+import { dispatchOpenBibleRef, dispatchSermonTransfer, formatVerseInsertSnippet } from '../lib/handoff';
+import type { SermonNote, SermonNoteType, SermonPoint, VerseHandoff } from '../lib/types';
+
+interface SermonNotesViewProps {
+  pendingVerse?: VerseHandoff | null;
+  onConsumePendingVerse?: () => void;
+}
 
 const BITRATE_OPTIONS = [
+  { bps: 32000, label: 'Ultra-éco 32 kbps', estPerHour: '≈ 14 Mo/h' },
   { bps: 64000, label: 'Éco 64 kbps', estPerHour: '≈ 28 Mo/h' },
   { bps: 96000, label: 'Équilibré 96 kbps', estPerHour: '≈ 42 Mo/h' },
   { bps: 128000, label: 'Voix naturelle 128 kbps', estPerHour: '≈ 56 Mo/h' },
@@ -66,6 +79,28 @@ function parseMarkerSec(marker: string): number {
   return Number(m[1]) * 60 + Number(m[2]);
 }
 
+function parsePoints(raw?: string): SermonPoint[] {
+  if (!raw?.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function emptyPoint(): SermonPoint {
+  return {
+    id: generateDocId('pt'),
+    title: '',
+    verseRef: '',
+    verseText: '',
+    content: '',
+    illustrationType: 'bible',
+    illustration: '',
+  };
+}
+
 function emptyNote(): Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> {
   return {
     title: '',
@@ -76,7 +111,14 @@ function emptyNote(): Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updated
     date: todayIso(),
     scriptureRef: '',
     tags: '',
+    noteType: 'classic',
     notes: '',
+    centralIdea: '',
+    introduction: '',
+    structuredPoints: '[]',
+    illustrations: '',
+    applications: '',
+    conclusion: '',
     personalWord: '',
     aiSummary: '',
     hasAudio: false,
@@ -87,24 +129,52 @@ function emptyNote(): Omit<SermonNote, 'id' | 'ownerId' | 'createdAt' | 'updated
   };
 }
 
-export function SermonNotesView() {
+export function SermonNotesView({ pendingVerse, onConsumePendingVerse }: SermonNotesViewProps = {}) {
+  const { language } = useLanguage();
   const { sermonNotes, saveSermonNote, updateSermonNoteAiSummary, removeSermonNote, showToast } =
     useWorkspace();
   const {
     categories: noteCategories,
     customCategories: customNoteCategories,
+    hiddenDefaults: hiddenNoteCategories,
+    labelOverrides: noteCategoryOverrides,
     addCategory: addNoteCategory,
+    renameCategory: renameNoteCategory,
     removeCategory: removeNoteCategory,
+    restoreDefaults: restoreNoteCategories,
   } = useSectionCategories('sermonNotes', SERMON_NOTE_CATEGORIES);
 
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [searchText, setSearchText] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptyNote);
+  const [points, setPoints] = useState<SermonPoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
+  const [versePickerPointId, setVersePickerPointId] = useState<string | null>(null);
   const [notesPreview, setNotesPreview] = useState(false);
   const notesRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useBackOverlay('sermon-notes-verse-picker', versePickerOpen, 80, () => {
+    setVersePickerOpen(false);
+    setVersePickerPointId(null);
+  });
+
+  useEffect(() => {
+    if (!pendingVerse) return;
+    setSelectedId(null);
+    setPoints([]);
+    setDraft({
+      ...emptyNote(),
+      title: pendingVerse.reference.slice(0, 160),
+      scriptureRef: pendingVerse.reference.slice(0, 160),
+      notes: pendingVerse.versionName
+        ? `${pendingVerse.text}\n\n— Source : ${pendingVerse.versionName}`
+        : pendingVerse.text,
+    });
+    showToast(`Contenu importé dans Notes de sermon (${pendingVerse.reference}).`);
+    onConsumePendingVerse?.();
+  }, [pendingVerse, onConsumePendingVerse, showToast]);
 
   // Audio recording
   const recorderRef = useRef<AudioRecorderController | null>(null);
@@ -192,6 +262,7 @@ export function SermonNotesView() {
   const openNote = async (n: SermonNote) => {
     setSelectedId(n.id);
     setPendingBlob(null);
+    setPoints(parsePoints(n.structuredPoints));
     setDraft({
       title: n.title,
       speaker: n.speaker || '',
@@ -201,7 +272,14 @@ export function SermonNotesView() {
       date: n.date || todayIso(),
       scriptureRef: n.scriptureRef || '',
       tags: n.tags || '',
+      noteType: n.noteType || 'classic',
       notes: n.notes || '',
+      centralIdea: n.centralIdea || '',
+      introduction: n.introduction || '',
+      structuredPoints: n.structuredPoints || '[]',
+      illustrations: n.illustrations || '',
+      applications: n.applications || '',
+      conclusion: n.conclusion || '',
       personalWord: n.personalWord || '',
       aiSummary: n.aiSummary || '',
       hasAudio: n.hasAudio,
@@ -226,8 +304,57 @@ export function SermonNotesView() {
   const handleNew = () => {
     setSelectedId(null);
     setPendingBlob(null);
+    setPoints([]);
     replaceAudioUrl(null);
     setDraft(emptyNote());
+  };
+
+  const updatePoint = (id: string, patch: Partial<SermonPoint>) => {
+    setPoints((prev) => prev.map((pt) => (pt.id === id ? { ...pt, ...patch } : pt)));
+  };
+
+  const handleSwitchNoteType = (nextType: SermonNoteType) => {
+    setDraft((prev) => ({ ...prev, noteType: nextType }));
+  };
+
+  const handleTransferToPreaching = () => {
+    const hasAnyContent = Boolean(
+      draft.title.trim() ||
+        draft.centralIdea?.trim() ||
+        draft.introduction?.trim() ||
+        draft.notes?.trim() ||
+        points.length > 0
+    );
+    if (!hasAnyContent) {
+      showToast('Ajoutez d’abord un titre ou quelques notes avant de transférer.');
+      return;
+    }
+    const devSections = [draft.notes?.trim(), draft.aiSummary?.trim()].filter(Boolean).join('\n\n');
+    const pulpitSections = [
+      draft.speaker
+        ? `Inspiré des notes de : ${draft.speaker}${draft.church ? ` (${draft.church})` : ''}`
+        : '',
+      draft.personalWord?.trim() ? `Parole personnelle reçue :\n${draft.personalWord.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    dispatchSermonTransfer({
+      title: draft.title.trim() || draft.scriptureRef?.trim() || 'Prédication issue de mes notes',
+      speaker: draft.speaker,
+      church: draft.church,
+      series: draft.series,
+      scriptureRef: draft.scriptureRef,
+      centralIdea: draft.centralIdea,
+      introduction: draft.introduction,
+      development: devSections,
+      structuredPoints: JSON.stringify(points),
+      illustrations: draft.illustrations,
+      applications: draft.applications,
+      conclusion: draft.conclusion,
+      pulpitNotes: pulpitSections,
+    });
+    showToast('Note transférée dans l’atelier de Prédication.');
   };
 
   const handleStartRec = async () => {
@@ -354,12 +481,14 @@ export function SermonNotesView() {
       if (pendingBlob) {
         await saveAudioBlob(`sermon_audio_${idToUse}`, pendingBlob, draft.title.trim());
       }
-      const id = await saveSermonNote(draft, selectedId || undefined);
+      const payload = { ...draft, structuredPoints: JSON.stringify(points) };
+      const id = await saveSermonNote(payload, selectedId || undefined);
       // If newly created and we saved under a pre-generated ID, move/copy blob if IDs differ
       if (pendingBlob && !selectedId && id !== idToUse) {
         await saveAudioBlob(`sermon_audio_${id}`, pendingBlob, draft.title.trim());
         await deleteAudioBlob(`sermon_audio_${idToUse}`).catch(() => {});
       }
+      setDraft(payload);
       setPendingBlob(null);
       setSelectedId(id);
       showToast('Note de sermon enregistrée.');
@@ -405,7 +534,33 @@ export function SermonNotesView() {
   };
 
   const handleAiSummary = async () => {
-    if ((draft.notes || '').trim().length < 15) {
+    const structuredText = [
+      draft.centralIdea ? `Idée centrale : ${draft.centralIdea}` : '',
+      draft.introduction ? `Introduction :\n${draft.introduction}` : '',
+      points.length > 0
+        ? points
+            .map((p, idx) =>
+              [
+                `Point ${idx + 1} : ${p.title}${p.verseRef ? ` (${p.verseRef})` : ''}`,
+                p.content,
+                p.illustration ? `Illustration : ${p.illustration}` : '',
+              ]
+                .filter(Boolean)
+                .join('\n')
+            )
+            .join('\n\n')
+        : '',
+      draft.illustrations ? `Illustrations :\n${draft.illustrations}` : '',
+      draft.applications ? `Applications :\n${draft.applications}` : '',
+      draft.conclusion ? `Conclusion :\n${draft.conclusion}` : '',
+      draft.notes,
+      draft.personalWord ? `Parole personnelle reçue :\n${draft.personalWord}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+
+    if (structuredText.length < 15) {
       showToast('Ajoutez quelques lignes de notes avant de demander une synthèse.');
       return;
     }
@@ -418,7 +573,7 @@ export function SermonNotesView() {
           title: draft.title.trim() || 'Sermon écouté',
           speaker: draft.speaker,
           scriptureRef: draft.scriptureRef,
-          notes: draft.notes,
+          notes: structuredText,
         }),
       });
       const data = (await res.json()) as { summary?: string; error?: string };
@@ -431,7 +586,7 @@ export function SermonNotesView() {
       }
       showToast('Synthèse IA générée.');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Erreur lors de la synthèse IA.');
+      showToast(formatClientAiError(err, language));
     } finally {
       setAiLoading(false);
     }
@@ -527,9 +682,16 @@ export function SermonNotesView() {
                     <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">
                       {n.title}
                     </p>
-                    {n.hasAudio && (
-                      <Volume2 className="mt-1 h-3.5 w-3.5 shrink-0 text-[var(--app-gold)]" />
-                    )}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {n.noteType === 'structured' && (
+                        <span className="rounded bg-[var(--app-accent-soft)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--app-accent)]">
+                          Structurée
+                        </span>
+                      )}
+                      {n.hasAudio && (
+                        <Volume2 className="mt-0.5 h-3.5 w-3.5 text-[var(--app-gold)]" />
+                      )}
+                    </div>
                   </div>
                   <p className="mt-0.5 truncate text-[11px] text-[var(--app-ink-muted)]">
                     {[n.speaker, n.category].filter(Boolean).join(' · ')}
@@ -559,7 +721,17 @@ export function SermonNotesView() {
               placeholder="Titre du sermon écouté…"
               className="w-full min-w-0 flex-1 bg-transparent font-serif text-xl font-semibold focus:outline-none sm:text-2xl"
             />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleTransferToPreaching}
+                title="Transférer cette note directement dans l’atelier de Prédication"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-gold)]/45 bg-[var(--app-surface-muted)] px-3 py-2 text-xs font-medium text-[var(--app-gold)] hover:opacity-90"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Transférer → Prédication</span>
+                <span className="sm:hidden">Prédication</span>
+              </button>
               {selectedId && (
                 <button
                   type="button"
@@ -577,7 +749,7 @@ export function SermonNotesView() {
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-white hover:bg-[#172E4C] disabled:opacity-60 dark:bg-[#7EA6D8] dark:text-[#111316]"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1E3A5F] px-4 py-2 text-xs font-medium text-white hover:bg-[#172E4C] disabled:opacity-60 dark:bg-[#7EA6D8] dark:text-[#111316]"
               >
                 {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                 Enregistrer
@@ -957,7 +1129,11 @@ export function SermonNotesView() {
                 categories={noteCategories}
                 customCategories={customNoteCategories}
                 onAddCategory={addNoteCategory}
+                onRenameCategory={renameNoteCategory}
                 onRemoveCustomCategory={removeNoteCategory}
+                onRestoreDefaults={restoreNoteCategories}
+                hasHiddenDefaults={hiddenNoteCategories.length > 0}
+                labelOverrides={noteCategoryOverrides}
                 selectClassName="min-h-[38px] min-w-0 flex-1 rounded-lg border border-[#DDD6CA] bg-[#FBF9F5] px-2.5 py-1.5 text-xs dark:border-[#303640] dark:bg-[#111316]"
               />
             </div>
@@ -973,14 +1149,25 @@ export function SermonNotesView() {
             <div className="text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#6B655D] dark:text-[#A39E96]">Référence biblique</span>
-                <button
-                  type="button"
-                  onClick={() => setVersePickerOpen(true)}
-                  className="inline-flex items-center gap-1 font-medium text-[var(--app-accent)] hover:underline"
-                >
-                  <BookOpen className="h-3 w-3" />
-                  Verset
-                </button>
+                <div className="flex items-center gap-2">
+                  {draft.scriptureRef?.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => dispatchOpenBibleRef({ reference: draft.scriptureRef!.split('·')[0].trim() })}
+                      className="inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--app-gold)] hover:underline"
+                    >
+                      Ouvrir
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setVersePickerOpen(true)}
+                    className="inline-flex cursor-pointer items-center gap-1 font-medium text-[var(--app-accent)] hover:underline"
+                  >
+                    <BookOpen className="h-3 w-3" />
+                    Verset
+                  </button>
+                </div>
               </div>
               <input
                 type="text"
@@ -1002,10 +1189,244 @@ export function SermonNotesView() {
             </label>
           </div>
 
+          {/* Mode de prise de notes (Classique vs Structurée compatible Prédication) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
+            <div className="min-w-0">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--app-ink)]">
+                <Layers className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                Type de prise de notes
+              </p>
+              <p className="text-[11px] text-[var(--app-ink-muted)]">
+                {draft.noteType === 'structured'
+                  ? 'Structure complète (idée centrale, points, illustrations, applications) prête pour Prédication.'
+                  : 'Prise de notes libre et rapide pendant l’écoute du message.'}
+              </p>
+            </div>
+            <div className="inline-flex overflow-hidden rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => handleSwitchNoteType('classic')}
+                className={`cursor-pointer rounded-md px-3 py-1.5 font-medium transition ${
+                  (draft.noteType || 'classic') === 'classic'
+                    ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                    : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                }`}
+              >
+                Classique
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchNoteType('structured')}
+                className={`cursor-pointer rounded-md px-3 py-1.5 font-medium transition ${
+                  draft.noteType === 'structured'
+                    ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                    : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                }`}
+              >
+                Structurée · Prédication
+              </button>
+            </div>
+          </div>
+
+          {draft.noteType === 'structured' && (
+            <div className="space-y-4 rounded-xl border border-[var(--app-accent)]/30 bg-[var(--app-bg)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-accent)]">
+                  Plan structuré du message
+                </span>
+                <button
+                  type="button"
+                  onClick={handleTransferToPreaching}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--app-accent)] px-3 py-1.5 text-[11px] font-semibold text-[var(--app-accent-fg)] hover:opacity-90"
+                >
+                  <Send className="h-3 w-3" />
+                  Transférer vers Prédication
+                </button>
+              </div>
+
+              <label className="block text-xs">
+                <span className="text-[var(--app-ink-muted)]">Idée centrale retenue</span>
+                <input
+                  type="text"
+                  value={draft.centralIdea || ''}
+                  onChange={(e) => setDraft({ ...draft, centralIdea: e.target.value })}
+                  placeholder="La vérité principale du message en une phrase…"
+                  className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-ink)]"
+                />
+              </label>
+
+              <label className="block text-xs">
+                <span className="text-[var(--app-ink-muted)]">Introduction / Accroche</span>
+                <textarea
+                  rows={2}
+                  value={draft.introduction || ''}
+                  onChange={(e) => setDraft({ ...draft, introduction: e.target.value })}
+                  placeholder="Question posée, contexte du passage ou anecdote d’ouverture…"
+                  className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-sm leading-relaxed text-[var(--app-ink)]"
+                />
+              </label>
+
+              {/* Structured Points Builder matching PreachingView */}
+              <div className="space-y-2.5 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--app-ink)]">
+                    Points principaux ({points.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPoints((prev) => [...prev, emptyPoint()])}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[var(--app-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--app-accent-fg)]"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Ajouter un point
+                  </button>
+                </div>
+
+                {points.length === 0 ? (
+                  <p className="py-2 text-center text-xs italic text-[var(--app-ink-muted)]">
+                    Ajoutez les grands points du message avec leurs versets et illustrations.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {points.map((pt, idx) => (
+                      <div
+                        key={pt.id}
+                        className="space-y-2 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--app-gold)]">
+                            Point {idx + 1}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setPoints((prev) => prev.filter((item) => item.id !== pt.id))}
+                            className="cursor-pointer rounded p-1 text-[var(--app-ink-muted)] hover:text-rose-600"
+                            aria-label="Supprimer ce point"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={pt.title}
+                          onChange={(e) => updatePoint(pt.id, { title: e.target.value })}
+                          placeholder="Titre du point…"
+                          className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-1.5 text-sm font-medium text-[var(--app-ink)]"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={pt.verseRef || ''}
+                            onChange={(e) => updatePoint(pt.id, { verseRef: e.target.value })}
+                            placeholder="Verset d’appui (ex: Romains 8:28)"
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1 text-xs text-[var(--app-ink)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVersePickerPointId(pt.id);
+                              setVersePickerOpen(true);
+                            }}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--app-accent)]"
+                          >
+                            <BookOpen className="h-3 w-3" />
+                            Verset
+                          </button>
+                        </div>
+                        {pt.verseText && (
+                          <textarea
+                            rows={2}
+                            value={pt.verseText}
+                            onChange={(e) => updatePoint(pt.id, { verseText: e.target.value })}
+                            className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 font-serif text-xs italic text-[var(--app-ink)]"
+                          />
+                        )}
+                        <textarea
+                          rows={2}
+                          value={pt.content || ''}
+                          onChange={(e) => updatePoint(pt.id, { content: e.target.value })}
+                          placeholder="Explication et développement…"
+                          className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--app-ink)]"
+                        />
+                        <div className="space-y-1.5 rounded-lg border border-dashed border-[var(--app-gold)]/40 bg-[var(--app-surface-muted)]/60 p-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--app-gold)]">
+                              <Lightbulb className="h-3 w-3" />
+                              Illustration
+                            </span>
+                            <div className="inline-flex overflow-hidden rounded-md border border-[var(--app-border)] text-[10px]">
+                              {(['bible', 'quotidien'] as const).map((tp) => (
+                                <button
+                                  key={tp}
+                                  type="button"
+                                  onClick={() => updatePoint(pt.id, { illustrationType: tp })}
+                                  className={`cursor-pointer px-2 py-0.5 font-medium ${
+                                    pt.illustrationType === tp
+                                      ? 'bg-[var(--app-gold)] text-white'
+                                      : 'bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
+                                  }`}
+                                >
+                                  {tp === 'bible' ? 'Biblique' : 'Quotidien'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={pt.illustration || ''}
+                            onChange={(e) => updatePoint(pt.id, { illustration: e.target.value })}
+                            placeholder="Illustration entendue pour ce point…"
+                            className="w-full rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1 text-xs text-[var(--app-ink)]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs">
+                  <span className="text-[var(--app-ink-muted)]">Illustrations transversales</span>
+                  <textarea
+                    rows={3}
+                    value={draft.illustrations || ''}
+                    onChange={(e) => setDraft({ ...draft, illustrations: e.target.value })}
+                    placeholder="Témoignages, métaphores, exemples…"
+                    className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-xs leading-relaxed text-[var(--app-ink)]"
+                  />
+                </label>
+                <label className="block text-xs">
+                  <span className="text-[var(--app-ink-muted)]">Applications pratiques</span>
+                  <textarea
+                    rows={3}
+                    value={draft.applications || ''}
+                    onChange={(e) => setDraft({ ...draft, applications: e.target.value })}
+                    placeholder="Actions concrètes, défis hebdomadaires…"
+                    className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-xs leading-relaxed text-[var(--app-ink)]"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs">
+                <span className="text-[var(--app-ink-muted)]">Conclusion & appel final</span>
+                <textarea
+                  rows={2}
+                  value={draft.conclusion || ''}
+                  onChange={(e) => setDraft({ ...draft, conclusion: e.target.value })}
+                  placeholder="Résumé final, prière ou appel lancé…"
+                  className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-2.5 text-xs leading-relaxed text-[var(--app-ink)]"
+                />
+              </label>
+            </div>
+          )}
+
           {/* Notes Area */}
           <div className="space-y-1 text-xs">
             <span className="block text-[var(--app-ink-muted)]">
-              Notes prises pendant l’écoute (formatage personnalisable)
+              {draft.noteType === 'structured'
+                ? 'Notes libres complémentaires (optionnel)'
+                : 'Notes prises pendant l’écoute (formatage personnalisable)'}
             </span>
             <div>
               <FormattedNoteToolbar
@@ -1017,7 +1438,7 @@ export function SermonNotesView() {
                 onInsertVerse={() => setVersePickerOpen(true)}
               />
               {notesPreview ? (
-                <div className="min-h-[210px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
+                <div className="min-h-[180px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
                   {draft.notes?.trim() ? (
                     <MarkdownText text={draft.notes} />
                   ) : (
@@ -1029,7 +1450,7 @@ export function SermonNotesView() {
               ) : (
                 <textarea
                   ref={notesRef}
-                  rows={9}
+                  rows={draft.noteType === 'structured' ? 4 : 9}
                   value={draft.notes || ''}
                   onChange={(e) => setDraft({ ...draft, notes: e.target.value })}
                   placeholder="Notez les idées clés, les passages lus, ce qui touche votre cœur et les questions à approfondir…"
@@ -1073,8 +1494,33 @@ export function SermonNotesView() {
             </div>
 
             {draft.aiSummary && (
-              <div className="rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
+              <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4 sm:p-5">
                 <MarkdownText text={draft.aiSummary} />
+                <AiContentActions
+                  compact
+                  title={draft.title.trim() || draft.scriptureRef || 'Synthèse de sermon IA'}
+                  sourceLabel="Notes de sermon IA"
+                  content={draft.aiSummary}
+                  excludeTargets={['sermonNotes']}
+                  extraActions={
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraft((prev) => ({
+                          ...prev,
+                          notes: prev.notes
+                            ? `${prev.notes}\n\n${prev.aiSummary}`
+                            : prev.aiSummary || '',
+                        }));
+                        showToast('Synthèse insérée dans vos notes.');
+                      }}
+                      className="inline-flex min-h-[30px] cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 text-[11px] font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Insérer dans Notes</span>
+                    </button>
+                  }
+                />
               </div>
             )}
           </div>
@@ -1082,17 +1528,31 @@ export function SermonNotesView() {
       </div>
       <BibleVersePickerModal
         open={versePickerOpen}
-        onClose={() => setVersePickerOpen(false)}
-        title="Insérer un verset dans vos notes"
-        onSelect={(h) =>
-          setDraft((prev) => ({
-            ...prev,
-            scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
-            notes: prev.notes
-              ? `${prev.notes}\n\n« ${h.text} » (${h.reference})`
-              : `« ${h.text} » (${h.reference})`,
-          }))
+        onClose={() => {
+          setVersePickerOpen(false);
+          setVersePickerPointId(null);
+        }}
+        title={
+          versePickerPointId
+            ? 'Choisir un verset d’appui pour ce point'
+            : 'Insérer un verset dans vos notes'
         }
+        onSelect={(h) => {
+          if (versePickerPointId) {
+            updatePoint(versePickerPointId, {
+              verseRef: h.reference,
+              verseText: h.text,
+            });
+            setVersePickerPointId(null);
+          } else {
+            const snippet = formatVerseInsertSnippet(h);
+            setDraft((prev) => ({
+              ...prev,
+              scriptureRef: prev.scriptureRef ? `${prev.scriptureRef} · ${h.reference}` : h.reference,
+              notes: prev.notes ? `${prev.notes}\n\n${snippet}` : snippet,
+            }));
+          }
+        }}
       />
     </div>
   );

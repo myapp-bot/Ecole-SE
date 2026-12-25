@@ -1,6 +1,22 @@
-import { useMemo, useState } from 'react';
-import { BookMarked, BookOpen, Compass, Feather, Flame, Headphones, Heart, MessageCircle, Mic, Search, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BookMarked,
+  BookOpen,
+  BookOpenCheck,
+  Compass,
+  Feather,
+  Flame,
+  Headphones,
+  Heart,
+  MessageCircle,
+  Mic,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
+import { loadBibleStudies, type BibleStudyNotebook } from '../lib/bibleStudies';
 import type { AppSection, JournalTab } from '../lib/types';
 
 interface GlobalSearchModalProps {
@@ -15,22 +31,78 @@ interface SearchHit {
   title: string;
   subtitle: string;
   action: () => void;
-  icon: 'goal' | 'gratitude' | 'dialogue' | 'prayer' | 'testimony' | 'book' | 'bible' | 'sermon' | 'sermonNote' | 'meditation' | 'affirmation';
+  icon:
+    | 'goal'
+    | 'gratitude'
+    | 'dialogue'
+    | 'prayer'
+    | 'testimony'
+    | 'book'
+    | 'bible'
+    | 'bibleStudy'
+    | 'sermon'
+    | 'sermonNote'
+    | 'meditation'
+    | 'affirmation';
 }
 
 export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchModalProps) {
-  const { goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations, affirmations } = useWorkspace();
+  const {
+    goals,
+    gratitude,
+    dialogues,
+    divineInstructions,
+    prayers,
+    testimonies,
+    books,
+    bibleNotes,
+    sermons,
+    sermonNotes,
+    meditations,
+    affirmations,
+  } = useWorkspace();
+  const { language } = useLanguage();
   const [query, setQuery] = useState('');
+  const [studies, setStudies] = useState<BibleStudyNotebook[]>([]);
+
+  useEffect(() => {
+    if (open) {
+      setStudies(loadBibleStudies());
+    }
+  }, [open]);
 
   const hits = useMemo<SearchHit[]>(() => {
     const q = query.trim().toLowerCase();
     const out: SearchHit[] = [];
+    const mg = language === 'mg';
 
+    for (const st of studies) {
+      if (
+        !q ||
+        st.title.toLowerCase().includes(q) ||
+        st.reference.toLowerCase().includes(q) ||
+        st.theme.toLowerCase().includes(q) ||
+        st.observation.toLowerCase().includes(q) ||
+        st.interpretation.toLowerCase().includes(q) ||
+        st.freeNotes.toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: `bs-${st.id}`,
+          kind: mg ? 'Fandalinana Baiboly' : 'Étude biblique',
+          title: st.title || st.reference || (mg ? 'Fandalinana' : 'Étude sans titre'),
+          subtitle:
+            [st.reference, st.theme].filter(Boolean).join(' · ') ||
+            (st.updatedAt || st.createdAt || '').slice(0, 10),
+          icon: 'bibleStudy',
+          action: () => onNavigate('bibleStudies'),
+        });
+      }
+    }
     for (const g of goals) {
       if (!q || g.title.toLowerCase().includes(q) || (g.description || '').toLowerCase().includes(q)) {
         out.push({
           id: `g-${g.id}`,
-          kind: 'Objectif',
+          kind: mg ? 'Tanjona' : 'Objectif',
           title: g.title,
           subtitle: g.description || `${g.currentValue}/${g.targetValue} ${g.unit || ''}`,
           icon: 'goal',
@@ -42,7 +114,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       if (!q || gr.thanks.toLowerCase().includes(q) || (gr.blessings || '').toLowerCase().includes(q)) {
         out.push({
           id: `gr-${gr.id}`,
-          kind: 'Gratitude',
+          kind: mg ? 'Fisaorana' : 'Gratitude',
           title: gr.thanks.slice(0, 72),
           subtitle: gr.date,
           icon: 'gratitude',
@@ -59,7 +131,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `d-${d.id}`,
-          kind: 'Dialogue à deux voies',
+          kind: mg ? 'Resaka roa tonta' : 'Dialogue à deux voies',
           title: d.title,
           subtitle: `${d.date}${d.scriptureRef ? ` · ${d.scriptureRef}` : ''}`,
           icon: 'dialogue',
@@ -67,15 +139,32 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         });
       }
     }
+    for (const di of divineInstructions) {
+      if (
+        !q ||
+        di.title.toLowerCase().includes(q) ||
+        di.instruction.toLowerCase().includes(q) ||
+        (di.scriptureRef || '').toLowerCase().includes(q)
+      ) {
+        out.push({
+          id: `di-${di.id}`,
+          kind: mg ? 'Toromarika azo' : 'Instruction divine',
+          title: di.title,
+          subtitle: `${di.date}${di.scriptureRef ? ` · ${di.scriptureRef}` : ''}`,
+          icon: 'goal',
+          action: () => onNavigate('journals', 'instructions'),
+        });
+      }
+    }
     for (const p of prayers) {
       if (!q || p.title.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q)) {
         out.push({
           id: `p-${p.id}`,
-          kind: 'Prière',
+          kind: mg ? 'Vavaka & Fanelanelanana' : 'Prières & Intercession',
           title: p.title,
           subtitle: p.category,
           icon: 'prayer',
-          action: () => onNavigate('journals', 'prayers'),
+          action: () => onNavigate('prayers'),
         });
       }
     }
@@ -83,7 +172,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       if (!q || t.title.toLowerCase().includes(q) || t.content.toLowerCase().includes(q)) {
         out.push({
           id: `t-${t.id}`,
-          kind: 'Témoignage',
+          kind: mg ? 'Fijoroana vavolombelona' : 'Témoignage',
           title: t.title,
           subtitle: `${t.category} · ${t.date}`,
           icon: 'testimony',
@@ -95,7 +184,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       if (!q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q)) {
         out.push({
           id: `b-${b.id}`,
-          kind: 'Livre EPUB',
+          kind: mg ? 'Boky' : 'Livre EPUB',
           title: b.title,
           subtitle: b.author,
           icon: 'book',
@@ -112,7 +201,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `bn-${bn.id}`,
-          kind: 'Note biblique',
+          kind: mg ? 'Naoty Baiboly' : 'Note biblique',
           title: bn.refLabel,
           subtitle: bn.note || bn.textSnapshot.slice(0, 80),
           icon: 'bible',
@@ -129,7 +218,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `s-${s.id}`,
-          kind: 'Prédication',
+          kind: mg ? 'Toriteny' : 'Prédication',
           title: s.title,
           subtitle: s.scriptureRef || `${s.targetMinutes} min`,
           icon: 'sermon',
@@ -147,7 +236,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `sn-${sn.id}`,
-          kind: 'Note de sermon',
+          kind: mg ? 'Naoty toriteny' : 'Note de sermon',
           title: sn.title,
           subtitle: [sn.speaker, sn.category].filter(Boolean).join(' · '),
           icon: 'sermonNote',
@@ -164,7 +253,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `m-${m.id}`,
-          kind: 'Méditation',
+          kind: mg ? 'Fisaintsainana' : 'Méditation',
           title: m.title,
           subtitle: m.scriptureRef || `${m.durationMin} min`,
           icon: 'meditation',
@@ -184,7 +273,7 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       ) {
         out.push({
           id: `aff-${a.id}`,
-          kind: 'Déclaration',
+          kind: mg ? 'Fanambarana' : 'Déclaration',
           title: a.title,
           subtitle: `${a.category}${a.scriptureRef ? ` · ${a.scriptureRef}` : ''}`,
           icon: 'affirmation',
@@ -193,8 +282,25 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
       }
     }
 
-    return out.slice(0, 24);
-  }, [query, goals, gratitude, dialogues, prayers, testimonies, books, bibleNotes, sermons, sermonNotes, meditations, affirmations, onNavigate]);
+    return out.slice(0, 28);
+  }, [
+    query,
+    studies,
+    goals,
+    gratitude,
+    dialogues,
+    divineInstructions,
+    prayers,
+    testimonies,
+    books,
+    bibleNotes,
+    sermons,
+    sermonNotes,
+    meditations,
+    affirmations,
+    onNavigate,
+    language,
+  ]);
 
   if (!open) return null;
 
@@ -215,6 +321,8 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         return <BookOpen className={cls} />;
       case 'bible':
         return <BookMarked className={cls} />;
+      case 'bibleStudy':
+        return <BookOpenCheck className={cls} />;
       case 'sermon':
         return <Mic className={cls} />;
       case 'sermonNote':
@@ -242,13 +350,17 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Rechercher dans vos objectifs, journaux, prières et livres…"
+            placeholder={
+              language === 'mg'
+                ? 'Hitady ao amin’ny tanjona, fandalinana, vavaka ary boky…'
+                : 'Rechercher dans vos études, objectifs, journaux, prières et livres…'
+            }
             className="flex-1 bg-transparent text-sm text-[#1C1917] dark:text-[#F2EFEA] placeholder:text-[#8A847C] outline-none"
           />
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer la recherche"
+            aria-label={language === 'mg' ? 'Hanakatona' : 'Fermer la recherche'}
             className="p-1 text-[#57534E] dark:text-[#A6A29A] cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -258,7 +370,9 @@ export function GlobalSearchModal({ open, onClose, onNavigate }: GlobalSearchMod
         <div className="max-h-[55vh] overflow-y-auto divide-y divide-[#ECE7DF] dark:divide-[#262B33]">
           {hits.length === 0 ? (
             <p className="p-8 text-center text-sm text-[#57534E] dark:text-[#A6A29A]">
-              Aucun résultat trouvé pour « {query} ».
+              {language === 'mg'
+                ? `Tsy misy valiny ho an’ny « ${query} ».`
+                : `Aucun résultat trouvé pour « ${query} ».`}
             </p>
           ) : (
             hits.map((h) => (

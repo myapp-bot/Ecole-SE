@@ -9,6 +9,7 @@ import type {
   BookAnalysis,
   BookAnnotation,
   BookMetadata,
+  DivineInstruction,
   GratitudeEntry,
   MeditationSession,
   PrayerRequest,
@@ -29,6 +30,7 @@ export interface LocalWorkspaceSnapshot {
   dialogues: TwoWayDialogue[];
   prayers: PrayerRequest[];
   testimonies: Testimony[];
+  divineInstructions: DivineInstruction[];
   books: BookMetadata[];
   conversations: AiConversation[];
   bibles: BibleVersionMeta[];
@@ -65,6 +67,7 @@ export function loadLocalWorkspaceSnapshot(): LocalWorkspaceSnapshot {
     dialogues: readLocalJson<TwoWayDialogue[]>('dialogues', []),
     prayers: readLocalJson<PrayerRequest[]>('prayers', []),
     testimonies: readLocalJson<Testimony[]>('testimonies', []),
+    divineInstructions: readLocalJson<DivineInstruction[]>('divineInstructions', []),
     books: readLocalJson<BookMetadata[]>('books', []),
     conversations: readLocalJson<AiConversation[]>('conversations', []),
     bibles: readLocalJson<BibleVersionMeta[]>('bibles', []),
@@ -126,6 +129,7 @@ export function createDefaultLocalProfile(appTheme: AppThemeId = 'alabaster'): U
     aiAccessPrayers: false,
     aiAccessTestimonies: false,
     aiAccessBooks: false,
+    aiAccessDivineInstructions: false,
   };
 }
 

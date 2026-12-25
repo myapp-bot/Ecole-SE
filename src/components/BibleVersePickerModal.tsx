@@ -40,6 +40,22 @@ export function BibleVersePickerModal({
   const [verseEnd, setVerseEnd] = useState<number | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [insertMode, setInsertMode] = useState<'full' | 'ref_only'>(() => {
+    try {
+      return localStorage.getItem('ese_verse_insert_mode_v1') === 'ref_only' ? 'ref_only' : 'full';
+    } catch {
+      return 'full';
+    }
+  });
+
+  const handleSetInsertMode = (mode: 'full' | 'ref_only') => {
+    setInsertMode(mode);
+    try {
+      localStorage.setItem('ese_verse_insert_mode_v1', mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Pick default bible when opened
   useEffect(() => {
@@ -185,16 +201,25 @@ export function BibleVersePickerModal({
     const e = Math.max(verseStart, verseEnd ?? verseStart);
     const picked = chapterVerses.filter((v) => v.verse >= s && v.verse <= e);
     const reference = formatVerseRangeRef(activeBook.longName, chapter, s, e);
-    const text = picked.map((v) => (picked.length > 1 ? `${v.verse} ${v.text}` : v.text)).join(' ');
+    const text =
+      insertMode === 'ref_only'
+        ? ''
+        : picked.map((v) => (picked.length > 1 ? `${v.verse} ${v.text}` : v.text)).join(' ');
     onSelect({
       reference,
       text,
       versionName: loadedData.name,
+      insertMode,
+      bookNumber: activeBook.bookNumber,
+      chapter,
+      verseStart: s,
+      verseEnd: e,
     });
     onClose();
   };
 
   const handleSelectSearchHit = (hit: {
+    bookNumber: number;
     bookName: string;
     chapter: number;
     verse: number;
@@ -202,8 +227,13 @@ export function BibleVersePickerModal({
   }) => {
     onSelect({
       reference: formatVerseRangeRef(hit.bookName, hit.chapter, hit.verse, hit.verse),
-      text: hit.text,
+      text: insertMode === 'ref_only' ? '' : hit.text,
       versionName: loadedData?.name,
+      insertMode,
+      bookNumber: hit.bookNumber,
+      chapter: hit.chapter,
+      verseStart: hit.verse,
+      verseEnd: hit.verse,
     });
     onClose();
   };
@@ -280,6 +310,36 @@ export function BibleVersePickerModal({
                 </option>
               ))}
             </select>
+
+            <div className="flex w-full items-center justify-between gap-2 border-t border-[var(--app-border)]/70 pt-2">
+              <span className="text-[11px] font-medium text-[var(--app-ink-muted)]">
+                Mode d’insertion :
+              </span>
+              <div className="inline-flex rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleSetInsertMode('full')}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold transition ${
+                    insertMode === 'full'
+                      ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
+                      : 'text-[var(--app-ink-muted)]'
+                  }`}
+                >
+                  Texte + réf.
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetInsertMode('ref_only')}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 font-semibold transition ${
+                    insertMode === 'ref_only'
+                      ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-xs'
+                      : 'text-[var(--app-ink-muted)]'
+                  }`}
+                >
+                  Réf. cliquable
+                </button>
+              </div>
+            </div>
           </div>
         )}
 

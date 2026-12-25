@@ -1,9 +1,43 @@
 import { Fragment, type CSSProperties, type ReactNode } from 'react';
+import { BookOpen } from 'lucide-react';
 import { getTypographyCss, useTypographyPrefs, type TypographyPrefs } from '../lib/formattingPrefs';
+import { parseBibleReferenceString } from '../lib/bibleStudies';
+import { dispatchOpenBibleRef } from '../lib/handoff';
 
 function isSafeHref(url: string): boolean {
   const trimmed = url.trim();
   return trimmed.startsWith('https://') || trimmed.startsWith('http://');
+}
+
+function parseBibleHref(url: string, label: string): {
+  bookNumber?: number;
+  chapter?: number;
+  verse?: number;
+  reference: string;
+} | null {
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('bible://')) return null;
+  const rest = trimmed.slice('bible://'.length);
+  const coord = rest.match(/^(\d+)\/(\d+)(?:\/(\d+))?$/);
+  if (coord) {
+    return {
+      bookNumber: Number(coord[1]),
+      chapter: Number(coord[2]),
+      verse: coord[3] ? Number(coord[3]) : undefined,
+      reference: label,
+    };
+  }
+  const rawRef = rest.startsWith('ref/') ? decodeURIComponent(rest.slice(4)) : decodeURIComponent(rest);
+  const parsed = parseBibleReferenceString(rawRef || label);
+  if (parsed) {
+    return {
+      bookNumber: parsed.bookNumber,
+      chapter: parsed.chapter,
+      verse: parsed.verseStart,
+      reference: rawRef || label,
+    };
+  }
+  return { reference: rawRef || label };
 }
 
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
@@ -56,18 +90,39 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
       );
     } else if (token.startsWith('[')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-      if (linkMatch && isSafeHref(linkMatch[2])) {
-        parts.push(
-          <a
-            key={`${keyPrefix}-a-${idx}`}
-            href={linkMatch[2]}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-[var(--app-accent)] underline decoration-[var(--app-accent)]/40 underline-offset-2 hover:decoration-[var(--app-accent)]"
-          >
-            {linkMatch[1]}
-          </a>
-        );
+      if (linkMatch) {
+        const bibleTarget = parseBibleHref(linkMatch[2], linkMatch[1]);
+        if (bibleTarget) {
+          parts.push(
+            <button
+              key={`${keyPrefix}-bref-${idx}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                dispatchOpenBibleRef(bibleTarget);
+              }}
+              title={`Ouvrir ${bibleTarget.reference} dans la Bible`}
+              className="mx-0.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--app-accent)]/35 bg-[var(--app-accent-soft)] px-1.5 py-0.5 align-baseline font-sans text-[0.86em] font-semibold text-[var(--app-accent)] transition hover:border-[var(--app-accent)] hover:underline"
+            >
+              <BookOpen className="h-3 w-3 shrink-0" />
+              <span>{linkMatch[1]}</span>
+            </button>
+          );
+        } else if (isSafeHref(linkMatch[2])) {
+          parts.push(
+            <a
+              key={`${keyPrefix}-a-${idx}`}
+              href={linkMatch[2]}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[var(--app-accent)] underline decoration-[var(--app-accent)]/40 underline-offset-2 hover:decoration-[var(--app-accent)]"
+            >
+              {linkMatch[1]}
+            </a>
+          );
+        } else {
+          parts.push(token);
+        }
       } else {
         parts.push(token);
       }
@@ -94,12 +149,35 @@ function isTableSeparator(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
 }
 
+/**
+ * Lightly splits dense inline numbered sections (e.g. "1. **Titre** — ... 2. **Titre** — ...")
+ * into structured Markdown blocks so older saved infographics/mindmaps read clearly.
+ */
+function preprocessStructuredMarkdown(raw: string): string {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  // Split inline " : 1. " or ". 2. " only when followed by a bold/uppercase heading pattern
+  let out = normalized.replace(
+    /(:\s*|\.\s+)(\d{1,2}\.\s+(?:\*\*[^*]{2,80}\*\*|[A-ZÉÈÊÀÂÎÏÔÙÛÇ][^\n.:]{2,60}\s+[—–-]))/g,
+    (_, lead: string, heading: string) => {
+      const prefix = lead.trim() === ':' ? ':\n\n' : '.\n\n';
+      return `${prefix}### ${heading.trim()}`;
+    }
+  );
+  // Also split leading numbered bold sections at start of a line when fused with body text
+  out = out.replace(
+    /^(\d{1,2}\.\s+\*\*[^*]{2,80}\*\*\s*(?:[—–:-]\s*)?)(?=\S)/gm,
+    (_, lead: string) => `### ${lead.replace(/[—–:-]\s*$/, '').trim()}\n`
+  );
+  return out;
+}
+
 interface MarkdownTextProps {
   text: string;
   className?: string;
   prefsOverride?: Partial<TypographyPrefs>;
   ignoreGlobalPrefs?: boolean;
   compact?: boolean;
+  autoStructure?: boolean;
 }
 
 export function MarkdownText({
@@ -108,6 +186,7 @@ export function MarkdownText({
   prefsOverride,
   ignoreGlobalPrefs = false,
   compact = false,
+  autoStructure = false,
 }: MarkdownTextProps) {
   const [globalPrefs] = useTypographyPrefs();
   const effectivePrefs: TypographyPrefs | null = ignoreGlobalPrefs
@@ -126,10 +205,11 @@ export function MarkdownText({
       })()
     : undefined;
 
-  const lines = text.split('\n');
+  const sourceText = autoStructure ? preprocessStructuredMarkdown(text) : text;
+  const lines = sourceText.split('\n');
   const blocks: ReactNode[] = [];
   let listType: 'ul' | 'ol' | null = null;
-  let listItems: string[] = [];
+  let listItems: { text: string; depth: number }[] = [];
   let quoteLines: string[] = [];
   let tableRows: string[] = [];
   let keyCounter = 0;
@@ -141,8 +221,12 @@ export function MarkdownText({
         blocks.push(
           <ol key={`ol-${k}`} className="my-2.5 list-decimal space-y-1.5 pl-5 marker:text-[var(--app-gold)]">
             {listItems.map((item, i) => (
-              <li key={i} className="pl-0.5">
-                {renderInline(item, `oli-${k}-${i}`)}
+              <li
+                key={i}
+                className="pl-0.5"
+                style={item.depth > 0 ? { marginLeft: `${Math.min(item.depth, 3) * 16}px` } : undefined}
+              >
+                {renderInline(item.text, `oli-${k}-${i}`)}
               </li>
             ))}
           </ol>
@@ -151,8 +235,12 @@ export function MarkdownText({
         blocks.push(
           <ul key={`ul-${k}`} className="my-2.5 list-disc space-y-1.5 pl-5 marker:text-[var(--app-gold)]">
             {listItems.map((item, i) => (
-              <li key={i} className="pl-0.5">
-                {renderInline(item, `uli-${k}-${i}`)}
+              <li
+                key={i}
+                className={item.depth > 0 ? 'list-[circle] pl-0.5 text-[0.95em]' : 'pl-0.5'}
+                style={item.depth > 0 ? { marginLeft: `${Math.min(item.depth, 3) * 16}px` } : undefined}
+              >
+                {renderInline(item.text, `uli-${k}-${i}`)}
               </li>
             ))}
           </ul>
@@ -238,6 +326,8 @@ export function MarkdownText({
   };
 
   for (const rawLine of lines) {
+    const indentMatch = rawLine.match(/^(\s+)/);
+    const indentDepth = indentMatch ? Math.floor(indentMatch[1].replace(/\t/g, '  ').length / 2) : 0;
     const line = rawLine.trim();
     if (!line) {
       flushAll();
@@ -312,12 +402,12 @@ export function MarkdownText({
       flushQuote();
       if (listType && listType !== 'ul') flushList();
       listType = 'ul';
-      listItems.push(line.replace(/^[-*•]\s+/, ''));
+      listItems.push({ text: line.replace(/^[-*•]\s+/, ''), depth: indentDepth });
     } else if (/^\d+\.\s+/.test(line)) {
       flushQuote();
       if (listType && listType !== 'ol') flushList();
       listType = 'ol';
-      listItems.push(line.replace(/^\d+\.\s+/, ''));
+      listItems.push({ text: line.replace(/^\d+\.\s+/, ''), depth: indentDepth });
     } else {
       flushAll();
       const k = keyCounter++;

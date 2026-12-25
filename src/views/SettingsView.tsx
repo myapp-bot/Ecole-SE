@@ -13,6 +13,7 @@ import {
   Globe,
   HardDrive,
   HelpCircle,
+  ImagePlus,
   KeyRound,
   Loader2,
   LogIn,
@@ -24,7 +25,14 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { APP_THEMES, formatBytes, formatFrenchDate, SYNC_MODE_LABELS } from '../lib/constants';
+import { APP_THEMES, ASSETS, formatBytes, formatFrenchDate, SYNC_MODE_LABELS } from '../lib/constants';
+import {
+  compressImageFile,
+  dashboardHeroImageKey,
+  deleteVisualImage,
+  loadVisualImage,
+  saveVisualImage,
+} from '../lib/visualMedia';
 import {
   checkCloudflareEndpoints,
   DEFAULT_CF_CLOUD_URL,
@@ -53,6 +61,7 @@ import {
   getDefaultMotivationVerses,
   useMotivationBannerPrefs,
 } from '../lib/motivationVerses';
+import { useHeroBannerPrefs } from '../lib/heroPrefs';
 import {
   ACCENT_SWATCHES,
   applyCustomThemeVars,
@@ -65,6 +74,7 @@ import {
 } from '../lib/themePrefs';
 import { exportAllAsJson, exportAllAsMarkdown } from '../lib/exportData';
 import { MarkdownText } from '../components/MarkdownText';
+import { AiUsageStatsCard } from '../components/AiUsageStatsCard';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
@@ -111,6 +121,7 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
     goals,
     gratitude,
     dialogues,
+    divineInstructions,
     prayers,
     testimonies,
     books,
@@ -170,6 +181,39 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
   const [versePrefs, updateVersePrefs] = useMotivationBannerPrefs();
   const [newVerseRef, setNewVerseRef] = useState('');
   const [newVerseText, setNewVerseText] = useState('');
+
+  // Custom dashboard hero background image & text (offline IndexedDB / localStorage)
+  const [heroPreviewUrl, setHeroPreviewUrl] = useState<string | null>(null);
+  const [heroBusy, setHeroBusy] = useState(false);
+  const [heroTextPrefs, updateHeroTextPrefs, resetHeroTextPrefs] = useHeroBannerPrefs();
+  const heroInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let objUrl: string | null = null;
+    const refresh = () => {
+      loadVisualImage(dashboardHeroImageKey()).then((stored) => {
+        if (!active) return;
+        if (objUrl) {
+          URL.revokeObjectURL(objUrl);
+          objUrl = null;
+        }
+        if (stored) {
+          objUrl = URL.createObjectURL(stored.blob);
+          setHeroPreviewUrl(objUrl);
+        } else {
+          setHeroPreviewUrl(null);
+        }
+      });
+    };
+    refresh();
+    window.addEventListener('ese-hero-bg-updated', refresh);
+    return () => {
+      active = false;
+      window.removeEventListener('ese-hero-bg-updated', refresh);
+      if (objUrl) URL.revokeObjectURL(objUrl);
+    };
+  }, []);
 
   useEffect(() => {
     if (profile?.displayName) setDisplayName(profile.displayName);
@@ -393,6 +437,7 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
     goals,
     gratitude,
     dialogues,
+    divineInstructions,
     prayers,
     testimonies,
     books,
@@ -1421,6 +1466,207 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
         </div>
       </section>
 
+      {/* Custom Dashboard Hero Background Image */}
+      <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-serif text-2xl text-[var(--app-ink)]">
+              Image de fond de l’accueil
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--app-ink-muted)]">
+              Personnalisez la bannière de bienvenue avec votre propre photo (stockée hors ligne et compressée automatiquement).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={heroInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file || !file.type.startsWith('image/')) return;
+                setHeroBusy(true);
+                try {
+                  const compressed = await compressImageFile(file, 1600, 0.82);
+                  await saveVisualImage(dashboardHeroImageKey(), compressed);
+                  window.dispatchEvent(new Event('ese-hero-bg-updated'));
+                  showToast('Image de fond d’accueil mise à jour.');
+                } catch {
+                  showToast('Impossible de charger cette image.');
+                } finally {
+                  setHeroBusy(false);
+                }
+              }}
+            />
+            <button
+              type="button"
+              disabled={heroBusy}
+              onClick={() => heroInputRef.current?.click()}
+              className="app-accent-btn inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-60"
+            >
+              <ImagePlus className="h-3.5 w-3.5" />
+              <span>{heroBusy ? 'Compression…' : 'Choisir une image'}</span>
+            </button>
+            {heroPreviewUrl && (
+              <button
+                type="button"
+                disabled={heroBusy}
+                onClick={async () => {
+                  setHeroBusy(true);
+                  try {
+                    await deleteVisualImage(dashboardHeroImageKey());
+                    window.dispatchEvent(new Event('ese-hero-bg-updated'));
+                    showToast('Image de fond par défaut restaurée.');
+                  } finally {
+                    setHeroBusy(false);
+                  }
+                }}
+                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] px-3 text-xs font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Par défaut</span>
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="relative h-28 w-full overflow-hidden rounded-xl border border-[var(--app-border)] bg-[#1F242A] sm:h-36">
+          <img
+            src={heroPreviewUrl || ASSETS.heroMorning}
+            alt="Aperçu de la bannière d’accueil"
+            className="h-full w-full object-cover"
+          />
+          <div
+            className={`absolute inset-0 ${
+              heroTextPrefs.showText
+                ? 'bg-gradient-to-t from-black/75 via-black/25 to-transparent'
+                : 'bg-black/15'
+            }`}
+          />
+          {heroTextPrefs.showText && (
+            <div className="absolute inset-x-4 bottom-3 text-white">
+              {heroTextPrefs.showGreeting && (
+                <p className="truncate font-serif text-lg">
+                  {heroTextPrefs.greetingOverride.trim() ||
+                    `${t.dashboard.greetingPrefix}, ${profile?.displayName?.split(' ')[0] || 'bienvenue'}.`}
+                </p>
+              )}
+              {heroTextPrefs.showEncouragement && heroTextPrefs.subtitleOverride.trim() && (
+                <p className="truncate text-[11px] text-white/85">{heroTextPrefs.subtitleOverride}</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3 border-t border-[var(--app-border)] pt-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-serif text-lg font-medium text-[var(--app-ink)]">
+              {t.heroPrefs.panelTitle}
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                resetHeroTextPrefs();
+                showToast('Texte d’accueil réinitialisé.');
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{t.heroPrefs.resetText}</span>
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--app-ink)]">
+              <input
+                type="checkbox"
+                checked={heroTextPrefs.showText}
+                onChange={(e) => updateHeroTextPrefs({ showText: e.target.checked })}
+                className="accent-[var(--app-accent)]"
+              />
+              <span>{t.heroPrefs.showOverlayText}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--app-ink-muted)]">
+              <input
+                type="checkbox"
+                checked={heroTextPrefs.showGreeting}
+                onChange={(e) => updateHeroTextPrefs({ showGreeting: e.target.checked })}
+                className="accent-[var(--app-accent)]"
+              />
+              <span>{t.heroPrefs.showGreetingToggle}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--app-ink-muted)]">
+              <input
+                type="checkbox"
+                checked={heroTextPrefs.showEncouragement}
+                onChange={(e) => updateHeroTextPrefs({ showEncouragement: e.target.checked })}
+                className="accent-[var(--app-accent)]"
+              />
+              <span>{t.heroPrefs.showEncouragementToggle}</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-2 text-[var(--app-ink-muted)]">
+              <input
+                type="checkbox"
+                checked={heroTextPrefs.showVerse}
+                onChange={(e) => updateHeroTextPrefs({ showVerse: e.target.checked })}
+                className="accent-[var(--app-accent)]"
+              />
+              <span>{t.heroPrefs.showVerseToggle}</span>
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-medium text-[var(--app-ink-muted)]">
+                {t.heroPrefs.greetingLabel}
+              </label>
+              <input
+                type="text"
+                value={heroTextPrefs.greetingOverride}
+                onChange={(e) => updateHeroTextPrefs({ greetingOverride: e.target.value })}
+                placeholder={t.heroPrefs.greetingPlaceholder}
+                className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-[var(--app-ink-muted)]">
+                {t.heroPrefs.verseRefLabel}
+              </label>
+              <input
+                type="text"
+                value={heroTextPrefs.verseRefOverride}
+                onChange={(e) => updateHeroTextPrefs({ verseRefOverride: e.target.value })}
+                placeholder={t.heroPrefs.verseRefPlaceholder}
+                className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-[var(--app-ink-muted)]">
+                {t.heroPrefs.subtitleLabel}
+              </label>
+              <input
+                type="text"
+                value={heroTextPrefs.subtitleOverride}
+                onChange={(e) => updateHeroTextPrefs({ subtitleOverride: e.target.value })}
+                placeholder={t.heroPrefs.subtitlePlaceholder}
+                className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-medium text-[var(--app-ink-muted)]">
+                {t.heroPrefs.verseTextLabel}
+              </label>
+              <input
+                type="text"
+                value={heroTextPrefs.verseTextOverride}
+                onChange={(e) => updateHeroTextPrefs({ verseTextOverride: e.target.value })}
+                placeholder={t.heroPrefs.verseTextPlaceholder}
+                className="min-h-[38px] w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs text-[var(--app-ink)]"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Motivation Verse Scrolling Banner */}
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1636,7 +1882,8 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
             ['aiAccessGoals', 'Objectifs spirituels'],
             ['aiAccessGratitude', 'Journal de gratitude'],
             ['aiAccessDialogues', 'Dialogue à deux voies'],
-            ['aiAccessPrayers', 'Journal de prière'],
+            ['aiAccessDivineInstructions', 'Instructions & Directives divines'],
+            ['aiAccessPrayers', 'Prières & Intercession'],
             ['aiAccessTestimonies', 'Journal de témoignages'],
             ['aiAccessBooks', 'Métadonnées de la bibliothèque'],
           ] as [keyof UserProfile, string][]).map(([key, label]) => (
@@ -1657,6 +1904,9 @@ export function SettingsView({ onOpenGuide }: SettingsViewProps) {
           ))}
         </div>
       </section>
+
+      {/* AI Usage & Cost Statistics */}
+      <AiUsageStatsCard />
 
       {/* PWA Install */}
       <section className="app-surface space-y-4 rounded-2xl p-5 sm:p-6">

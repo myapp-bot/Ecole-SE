@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, Loader2, Plus, Send, Shield, Trash2 } from 'lucide-react';
+import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { apiUrl } from '../lib/api';
+import { apiUrl, formatClientAiError } from '../lib/api';
+import { useBackOverlay } from '../lib/backNavigation';
+import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { MarkdownText } from '../components/MarkdownText';
 import type { AiMessage, UserProfile } from '../lib/types';
@@ -10,6 +13,7 @@ const PRIVACY_OPTIONS: { key: keyof UserProfile; label: string }[] = [
   { key: 'aiAccessGoals', label: 'Objectifs' },
   { key: 'aiAccessGratitude', label: 'Gratitude' },
   { key: 'aiAccessDialogues', label: 'Dialogue' },
+  { key: 'aiAccessDivineInstructions', label: 'Instructions divines' },
   { key: 'aiAccessPrayers', label: 'Prières' },
   { key: 'aiAccessTestimonies', label: 'Témoignages' },
   { key: 'aiAccessBooks', label: 'Livres EPUB' },
@@ -34,6 +38,7 @@ export function AssistantView() {
     buildAuthorizedAiContext,
     showToast,
   } = useWorkspace();
+  const { language } = useLanguage();
 
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AiMessage[]>([]);
@@ -44,6 +49,8 @@ export function AssistantView() {
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  useBackOverlay('assistant-verse-picker', versePickerOpen, 80, () => setVersePickerOpen(false));
 
   useEffect(() => {
     if (!activeConvId && conversations.length > 0) {
@@ -122,7 +129,7 @@ export function AssistantView() {
       const assistantMsg = await addMessage(convId, 'assistant', json.reply, sharedSources);
       setMessages((prev) => [...prev, assistantMsg]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur inattendue.');
+      setError(formatClientAiError(err, language));
     } finally {
       setSending(false);
     }
@@ -207,7 +214,9 @@ export function AssistantView() {
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-[#1C1917] dark:text-[#F2EFEA] hover:border-[#1E3A5F] dark:hover:border-[#7EA6D8] cursor-pointer whitespace-nowrap"
           >
             <Shield className="w-3.5 h-3.5 text-[#8B6D3B] dark:text-[#C4A56E]" />
-            <span className="tabular-nums">Données partagées ({enabledSourcesCount}/6)</span>
+            <span className="tabular-nums">
+              Données partagées ({enabledSourcesCount}/{PRIVACY_OPTIONS.length})
+            </span>
           </button>
         </div>
 
@@ -299,6 +308,19 @@ export function AssistantView() {
                       Contexte partagé : {m.sharedSources.join(', ')}
                     </p>
                   )}
+                  {m.role === 'assistant' && m.content.trim() && (
+                    <div className="mt-2.5">
+                      <AiContentActions
+                        compact
+                        title={
+                          conversations.find((c) => c.id === activeConvId)?.title ||
+                          'Réponse Assistant IA'
+                        }
+                        sourceLabel="Assistant IA"
+                        content={m.content}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             ))
@@ -356,9 +378,12 @@ export function AssistantView() {
         onClose={() => setVersePickerOpen(false)}
         title="Insérer un verset dans la conversation"
         onSelect={(h) =>
-          setInput((prev) =>
-            prev ? `${prev} « ${h.text} » (${h.reference})` : `Explique-moi et aide-moi à méditer : « ${h.text} » (${h.reference})`
-          )
+          setInput((prev) => {
+            const snippet = h.insertMode === 'ref_only' || !h.text.trim()
+              ? h.reference
+              : `« ${h.text} » (${h.reference})`;
+            return prev ? `${prev} ${snippet}` : `Explique-moi et aide-moi à méditer : ${snippet}`;
+          })
         }
       />
     </div>

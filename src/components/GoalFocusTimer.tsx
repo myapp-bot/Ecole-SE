@@ -3,18 +3,21 @@ import {
   CheckCircle2,
   Clock,
   Flame,
+  Music,
   Pause,
   Play,
   RotateCcw,
   Square,
   Timer,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
-import { todayIso } from '../lib/constants';
-import type { SpiritualGoal } from '../lib/types';
+import { AmbientSoundEngine } from '../lib/audio';
+import { AMBIENT_SOUNDS, todayIso } from '../lib/constants';
+import type { AmbientSoundId, SpiritualGoal } from '../lib/types';
 
 export interface GoalFocusSession {
   id: string;
@@ -131,11 +134,97 @@ export function GoalFocusTimer({
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [autoIncrement, setAutoIncrement] = useState(true);
   const [note, setNote] = useState('');
+  const [ambientTrack, setAmbientTrack] = useState<AmbientSoundId>(() => {
+    try {
+      return (localStorage.getItem('ese_pomodoro_ambient_v1') as AmbientSoundId) || 'none';
+    } catch {
+      return 'none';
+    }
+  });
+  const [ambientVolume, setAmbientVolume] = useState<number>(() => {
+    try {
+      const val = Number(localStorage.getItem('ese_pomodoro_ambient_vol_v1'));
+      return Number.isFinite(val) && val >= 0 && val <= 1 ? val : 0.35;
+    } catch {
+      return 0.35;
+    }
+  });
+  const [customAudioName, setCustomAudioName] = useState<string>('');
+  const [customAudioUrl, setCustomAudioUrl] = useState<string | null>(null);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
+
   const [selectedGoalId, setSelectedGoalId] = useState<string>(
     initialGoalId || goals.find((g) => g.status === 'active')?.id || goals[0]?.id || ''
   );
 
   const phaseTotalRef = useRef(focusMinutes * 60);
+  const ambientEngineRef = useRef<AmbientSoundEngine | null>(null);
+  const customAudioRef = useRef<HTMLAudioElement | null>(null);
+  const customFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Clean up object URL & ambient engine on unmount
+  useEffect(() => {
+    return () => {
+      ambientEngineRef.current?.stop();
+      if (customAudioRef.current) {
+        customAudioRef.current.pause();
+      }
+      if (customAudioUrl) {
+        URL.revokeObjectURL(customAudioUrl);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist ambient preference
+  useEffect(() => {
+    try {
+      if (ambientTrack !== 'custom') {
+        localStorage.setItem('ese_pomodoro_ambient_v1', ambientTrack);
+      }
+      localStorage.setItem('ese_pomodoro_ambient_vol_v1', String(ambientVolume));
+    } catch {
+      // ignore
+    }
+  }, [ambientTrack, ambientVolume]);
+
+  // Sync ambient audio playback with timer running state (or manual preview)
+  useEffect(() => {
+    const shouldPlay = (running || previewPlaying) && ambientTrack !== 'none';
+    if (!ambientEngineRef.current) {
+      ambientEngineRef.current = new AmbientSoundEngine();
+    }
+    if (shouldPlay && ambientTrack === 'custom' && customAudioUrl) {
+      ambientEngineRef.current.stop();
+      if (!customAudioRef.current) {
+        customAudioRef.current = new Audio(customAudioUrl);
+        customAudioRef.current.loop = true;
+      } else if (customAudioRef.current.src !== customAudioUrl) {
+        customAudioRef.current.src = customAudioUrl;
+      }
+      customAudioRef.current.volume = ambientVolume;
+      customAudioRef.current.play().catch(() => {});
+    } else if (shouldPlay && ambientTrack !== 'custom') {
+      if (customAudioRef.current) {
+        customAudioRef.current.pause();
+      }
+      ambientEngineRef.current.start(ambientTrack, ambientVolume);
+    } else {
+      ambientEngineRef.current.stop();
+      if (customAudioRef.current) {
+        customAudioRef.current.pause();
+      }
+    }
+  }, [running, previewPlaying, ambientTrack, ambientVolume, customAudioUrl]);
+
+  const handlePickCustomAudio = (file: File | null) => {
+    if (!file) return;
+    if (customAudioUrl) URL.revokeObjectURL(customAudioUrl);
+    const nextUrl = URL.createObjectURL(file);
+    setCustomAudioUrl(nextUrl);
+    setCustomAudioName(file.name);
+    setAmbientTrack('custom');
+  };
 
   useEffect(() => {
     if (initialGoalId) {
@@ -194,27 +283,28 @@ export function GoalFocusTimer({
       if (mode === 'session') {
         setElapsedSec((prev) => prev + 1);
       } else {
-        setSecondsLeft((prev) => {
-          if (prev <= 1) {
-            if (soundEnabled) playGentleChime();
-            if (phase === 'focus') {
-              completeCurrentSession(focusMinutes);
-              setPhase('break');
-              phaseTotalRef.current = breakMinutes * 60;
-              return breakMinutes * 60;
-            }
-            setRunning(false);
-            setPhase('focus');
-            phaseTotalRef.current = focusMinutes * 60;
-            return focusMinutes * 60;
-          }
-          return prev - 1;
-        });
+        setSecondsLeft((prev) => Math.max(0, prev - 1));
       }
     }, 1000);
     return () => window.clearInterval(id);
+  }, [running, mode]);
+
+  useEffect(() => {
+    if (!running || mode !== 'pomodoro' || secondsLeft > 0) return;
+    if (soundEnabled) playGentleChime();
+    if (phase === 'focus') {
+      completeCurrentSession(focusMinutes);
+      setPhase('break');
+      phaseTotalRef.current = breakMinutes * 60;
+      setSecondsLeft(breakMinutes * 60);
+    } else {
+      setRunning(false);
+      setPhase('focus');
+      phaseTotalRef.current = focusMinutes * 60;
+      setSecondsLeft(focusMinutes * 60);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, mode, phase, focusMinutes, breakMinutes, soundEnabled, autoIncrement, activeGoal?.id]);
+  }, [running, mode, secondsLeft, phase, focusMinutes, breakMinutes, soundEnabled]);
 
   const handleReset = () => {
     setRunning(false);
@@ -510,6 +600,83 @@ export function GoalFocusTimer({
                 <span>Avancer « {activeGoal.title} » de +1 à la fin de la session</span>
               </label>
             )}
+
+            {/* Background Music / Ambient Soundscape */}
+            <div className="space-y-2 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--app-ink)]">
+                  <Music className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                  Musique / Ambiance de fond
+                </span>
+                {ambientTrack !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewPlaying((v) => !v)}
+                    className="cursor-pointer rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
+                  >
+                    {previewPlaying || running ? 'Couper l’écoute' : 'Tester le son'}
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {AMBIENT_SOUNDS.filter((s) => s.id !== 'custom').map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setAmbientTrack(s.id)}
+                    className={`cursor-pointer rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                      ambientTrack === s.id
+                        ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                        : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => customFileInputRef.current?.click()}
+                  className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition ${
+                    ambientTrack === 'custom'
+                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                      : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                  }`}
+                >
+                  <Upload className="h-3 w-3" />
+                  {customAudioName ? customAudioName.slice(0, 18) : 'Audio local'}
+                </button>
+                <input
+                  ref={customFileInputRef}
+                  type="file"
+                  accept="audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    handlePickCustomAudio(e.target.files?.[0] || null);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+
+              {ambientTrack !== 'none' && (
+                <div className="flex items-center gap-2 pt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                  <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={ambientVolume}
+                    onChange={(e) => setAmbientVolume(Number(e.target.value))}
+                    aria-label="Volume de l’ambiance"
+                    className="h-1.5 flex-1 accent-[var(--app-accent)]"
+                  />
+                  <span className="w-8 text-right tabular-nums">
+                    {Math.round(ambientVolume * 100)}%
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {sessions.length > 0 && (

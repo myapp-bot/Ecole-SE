@@ -6,6 +6,14 @@ export const APP_LANGUAGE_KEY = 'ese_app_language_v1';
 
 export interface TranslationDict {
   appName: string;
+  navGroups: {
+    essential: string;
+    scripture: string;
+    spiritual: string;
+    ministry: string;
+    resources: string;
+    support: string;
+  };
   nav: Record<AppSection, string>;
   sectionTitles: Record<AppSection, string>;
   mobileTabs: {
@@ -38,6 +46,180 @@ export interface TranslationDict {
     commentaries: string;
     noModules: string;
     deleteLabel: string;
+    loadingModules: string;
+    retry: string;
+    offlineLocal: string;
+    all: string;
+    favorites: string;
+    save: string;
+    cancel: string;
+    reset: string;
+    show: string;
+    hide: string;
+  };
+  dashboard: {
+    greetingPrefix: string;
+    dailyMeditation: string;
+    changeBg: string;
+    resetBg: string;
+    customizeText: string;
+    hideText: string;
+    showText: string;
+    activeGoals: string;
+    avgShort: string;
+    reached: string;
+    gratitudeStreak: string;
+    daysStreak: string;
+    notesSaved: string;
+    prayerLife: string;
+    activeSubjects: string;
+    answered: string;
+    testimonies: string;
+    libraryTitle: string;
+    booksLabel: string;
+    dialoguesLabel: string;
+    dailyShortcuts: string;
+    shortcutGratitude: string;
+    shortcutGratitudeDesc: string;
+    shortcutDialogue: string;
+    shortcutDialogueDesc: string;
+    shortcutLibrary: string;
+    shortcutLibraryDesc: string;
+    shortcutBibleStudy: string;
+    shortcutBibleStudyDesc: string;
+    shortcutAssistant: string;
+    shortcutAssistantDesc: string;
+    shortcutAffirmations: string;
+    shortcutAffirmationsDesc: string;
+    shortcutBible: string;
+    shortcutBibleDesc: string;
+    shortcutMeditation: string;
+    shortcutMeditationDesc: string;
+    shortcutPreaching: string;
+    shortcutPreachingDesc: string;
+    shortcutSermonNotes: string;
+    shortcutSermonNotesDesc: string;
+    goalsProgress: string;
+    viewAll: string;
+    noActiveGoals: string;
+    createGoal: string;
+    resumeReading: string;
+    readPct: string;
+    openReader: string;
+    dailyReminders: string;
+    configure: string;
+    noReminders: string;
+    recentPrayers: string;
+    open: string;
+    noPrayers: string;
+    prayerLabel: string;
+    readingLabel: string;
+    gratitudeLabel: string;
+    dueLabel: string;
+  };
+  heroPrefs: {
+    panelTitle: string;
+    showOverlayText: string;
+    showGreetingToggle: string;
+    showEncouragementToggle: string;
+    showVerseToggle: string;
+    greetingLabel: string;
+    greetingPlaceholder: string;
+    subtitleLabel: string;
+    subtitlePlaceholder: string;
+    verseRefLabel: string;
+    verseRefPlaceholder: string;
+    verseTextLabel: string;
+    verseTextPlaceholder: string;
+    resetText: string;
+  };
+  library: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    formatsAccepted: string;
+    importBtn: string;
+    extracting: string;
+    viewShelf3d: string;
+    viewGrid: string;
+    allThemes: string;
+    allFormats: string;
+    allStatuses: string;
+    statusToRead: string;
+    statusReading: string;
+    statusFinished: string;
+    statusPaused: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    resumeBtn: string;
+    openBtn: string;
+    progressLabel: string;
+    missingLocalFile: string;
+    changeCover: string;
+    shelfCountLabel: string;
+  };
+  reader: {
+    libraryBack: string;
+    appearanceBtn: string;
+    bookmarkBtn: string;
+    audioBtn: string;
+    aiBtn: string;
+    chaptersTab: string;
+    searchTab: string;
+    notesTab: string;
+    aiTab: string;
+    prev: string;
+    next: string;
+    remainingMin: string;
+    pageLabel: string;
+    paginatedMode: string;
+    scrollMode: string;
+    audioTitle: string;
+    listen: string;
+    pause: string;
+    resume: string;
+    stop: string;
+    autoNextChapter: string;
+    phraseLabel: string;
+    voicesLabel: string;
+    tapHint: string;
+  };
+  bibleStudies: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    newStudy: string;
+    searchPlaceholder: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    studyTitlePlaceholder: string;
+    referenceLabel: string;
+    pickVerse: string;
+    passageLabel: string;
+    loadPassageBtn: string;
+    tabInductive: string;
+    tabCrossRefs: string;
+    tabSources: string;
+    tabAi: string;
+    observationLabel: string;
+    observationPlaceholder: string;
+    interpretationLabel: string;
+    interpretationPlaceholder: string;
+    applicationLabel: string;
+    applicationPlaceholder: string;
+    prayerLabel: string;
+    prayerPlaceholder: string;
+    notesLabel: string;
+    notesPlaceholder: string;
+    collectSourcesTitle: string;
+    collectSourcesDesc: string;
+    insertIntoStudy: string;
+    sendToPreaching: string;
+    exportMarkdown: string;
+    statusDraft: string;
+    statusInProgress: string;
+    statusCompleted: string;
+    statusReady: string;
   };
   bible: {
     read: string;
@@ -75,33 +257,49 @@ export interface TranslationDict {
 export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
   fr: {
     appName: 'École du Saint-Esprit',
+    navGroups: {
+      essential: 'Essentiel',
+      scripture: 'Écriture & Études',
+      spiritual: 'Vie Spirituelle',
+      ministry: 'Ministère',
+      resources: 'Ressources & IA',
+      support: 'Support & Réglages',
+    },
     nav: {
       dashboard: 'Accueil',
       bible: 'Bible',
+      bibleStudies: 'Études bibliques',
       readingPlans: 'Plans de lecture',
       affirmations: 'Déclarations',
       meditation: 'Méditation',
+      prayers: 'Prières & Intercession',
       preaching: 'Prédication',
       sermonNotes: 'Notes de sermon',
       journals: 'Journaux',
       goals: 'Objectifs',
+      habits: 'Habitudes',
       library: 'Bibliothèque',
+      articles: 'Articles chrétiens',
       mediaLibrary: 'Médiathèque',
-      assistant: 'Assistant',
+      assistant: 'Assistant IA',
       guide: 'Guide & aide',
       settings: 'Réglages & thèmes',
     },
     sectionTitles: {
       dashboard: 'Accueil',
       bible: 'Sainte Bible & Strong’s',
+      bibleStudies: 'Espace d’Études Bibliques',
       readingPlans: 'Plans de lecture biblique',
       affirmations: 'Déclarations & Visualisation',
       meditation: 'Méditation profonde',
+      prayers: 'Prières & Intercession',
       preaching: 'Atelier de prédication',
       sermonNotes: 'Notes de sermon & audio',
       journals: 'Journaux personnels',
-      goals: 'Objectifs spirituels',
-      library: 'Bibliothèque EPUB',
+      goals: 'Objectifs & Plan d’action',
+      habits: 'Habitudes quotidiennes',
+      library: 'Bibliothèque numérique',
+      articles: 'Articles chrétiens',
       mediaLibrary: 'Médiathèque locale',
       assistant: 'Assistant d’étude',
       guide: 'Guide d’utilisation',
@@ -140,6 +338,186 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       commentaries: 'Commentaires',
       noModules: 'Aucun dictionnaire ni commentaire MySword importé pour le moment.',
       deleteLabel: 'Supprimer',
+      loadingModules: 'Chargement des modules…',
+      retry: 'Réessayer',
+      offlineLocal: 'Hors ligne (local)',
+      all: 'Tous',
+      favorites: 'Favoris',
+      save: 'Enregistrer',
+      cancel: 'Annuler',
+      reset: 'Réinitialiser',
+      show: 'Afficher',
+      hide: 'Masquer',
+    },
+    dashboard: {
+      greetingPrefix: 'Bonjour',
+      dailyMeditation: 'Méditation du jour',
+      changeBg: 'Changer le fond',
+      resetBg: 'Image par défaut',
+      customizeText: 'Texte d’accueil',
+      hideText: 'Masquer le texte',
+      showText: 'Afficher le texte',
+      activeGoals: 'Objectifs en cours',
+      avgShort: 'en moyenne',
+      reached: 'atteint',
+      gratitudeStreak: 'Régularité gratitude',
+      daysStreak: 'jours de suite',
+      notesSaved: 'notes enregistrées',
+      prayerLife: 'Vie de prière',
+      activeSubjects: 'sujets actifs',
+      answered: 'exaucée(s)',
+      testimonies: 'témoignage(s)',
+      libraryTitle: 'Bibliothèque numérique',
+      booksLabel: 'livre(s)',
+      dialoguesLabel: 'dialogue(s) spirituel(s)',
+      dailyShortcuts: 'Raccourcis quotidiens',
+      shortcutGratitude: 'Noter une gratitude',
+      shortcutGratitudeDesc: 'Reconnaissance et bénédictions du jour',
+      shortcutDialogue: 'Dialogue à deux voies',
+      shortcutDialogueDesc: 'Prière, lecture biblique et discernement',
+      shortcutLibrary: 'Bibliothèque 3D & Lecteur',
+      shortcutLibraryDesc: 'Lire, écouter et annoter vos livres',
+      shortcutBibleStudy: 'Études bibliques',
+      shortcutBibleStudyDesc: 'Carnet inductif & notes croisées',
+      shortcutAssistant: 'Assistant d’étude',
+      shortcutAssistantDesc: 'Approfondir un texte ou un thème',
+      shortcutAffirmations: 'Déclarations & Visualisation',
+      shortcutAffirmationsDesc: 'déclaration(s) · Compteur & souffle',
+      shortcutBible: 'Sainte Bible',
+      shortcutBibleDesc: 'Lecture, dictionnaires & commentaires',
+      shortcutMeditation: 'Méditation profonde',
+      shortcutMeditationDesc: 'Voix en boucle & ambiance',
+      shortcutPreaching: 'Atelier de prédication',
+      shortcutPreachingDesc: 'Plans, IA & Mode Chaire',
+      shortcutSermonNotes: 'Notes de sermons',
+      shortcutSermonNotesDesc: 'Notes & audio compressé',
+      goalsProgress: 'Progression de vos objectifs',
+      viewAll: 'Tout voir',
+      noActiveGoals: 'Aucun objectif spirituel actif pour le moment.',
+      createGoal: 'Créer un objectif',
+      resumeReading: 'Reprendre la lecture',
+      readPct: 'lu',
+      openReader: 'Ouvrir le lecteur',
+      dailyReminders: 'Rappels quotidiens',
+      configure: 'Configurer',
+      noReminders:
+        'Aucun rappel activé. Configurez vos horaires de prière, lecture ou gratitude dans les préférences.',
+      recentPrayers: 'Prières récentes',
+      open: 'Ouvrir',
+      noPrayers: 'Ajoutez votre premier sujet de prière pour suivre vos intercessions.',
+      prayerLabel: 'Prière quotidienne',
+      readingLabel: 'Lecture biblique & étude',
+      gratitudeLabel: 'Journal de gratitude',
+      dueLabel: 'Échéance',
+    },
+    heroPrefs: {
+      panelTitle: 'Texte du bloc d’accueil',
+      showOverlayText: 'Afficher le texte sur l’image d’accueil',
+      showGreetingToggle: 'Titre de bienvenue',
+      showEncouragementToggle: 'Sous-titre / encouragement',
+      showVerseToggle: 'Verset du jour',
+      greetingLabel: 'Titre personnalisé (laisser vide = Bonjour, Prénom)',
+      greetingPlaceholder: 'Ex : Bienvenue dans votre sanctuaire…',
+      subtitleLabel: 'Message personnel / encouragement',
+      subtitlePlaceholder: 'Ex : Cherche premièrement le Royaume de Dieu…',
+      verseRefLabel: 'Référence du verset',
+      verseRefPlaceholder: 'Ex : Psaume 23:1',
+      verseTextLabel: 'Texte du verset',
+      verseTextPlaceholder: 'Texte personnalisé à afficher…',
+      resetText: 'Texte par défaut',
+    },
+    library: {
+      eyebrow: 'Étude personnelle · Hors ligne',
+      title: 'Bibliothèque numérique',
+      subtitle:
+        'Importez vos livres électroniques et documents d’étude. Tous les fichiers sont lus et stockés localement sur votre appareil pour une lecture 100 % hors ligne, avec étagère 3D, lecture audio, signets et analyses IA.',
+      formatsAccepted: 'Formats acceptés : EPUB · PDF · TXT · Markdown · HTML · FB2',
+      importBtn: 'Importer un livre / PDF',
+      extracting: 'Extraction hors ligne…',
+      viewShelf3d: 'Coffret 3D',
+      viewGrid: 'Cartes',
+      allThemes: 'Tous les thèmes',
+      allFormats: 'Tous les formats',
+      allStatuses: 'Tous les statuts',
+      statusToRead: 'À lire',
+      statusReading: 'En cours',
+      statusFinished: 'Lu',
+      statusPaused: 'En pause',
+      emptyTitle: 'Votre bibliothèque est prête',
+      emptyDesc:
+        'Importez un fichier EPUB, PDF, TXT, Markdown, HTML ou FB2 pour le lire page par page, l’écouter en audio ou créer vos synthèses.',
+      resumeBtn: 'Reprendre',
+      openBtn: 'Ouvrir',
+      progressLabel: 'Progression',
+      missingLocalFile: 'Fichier local absent sur cet appareil',
+      changeCover: 'Couverture',
+      shelfCountLabel: 'ouvrages dans votre coffret',
+    },
+    reader: {
+      libraryBack: 'Bibliothèque',
+      appearanceBtn: 'Aa',
+      bookmarkBtn: 'Signet',
+      audioBtn: 'Audio',
+      aiBtn: 'Analyse IA',
+      chaptersTab: 'Table des matières',
+      searchTab: 'Recherche',
+      notesTab: 'Notes',
+      aiTab: 'Analyse IA',
+      prev: 'Précédent',
+      next: 'Suivant',
+      remainingMin: 'min restantes',
+      pageLabel: 'Page',
+      paginatedMode: 'Paginé (horizontal)',
+      scrollMode: 'Continu',
+      audioTitle: 'Lecture audio du livre',
+      listen: 'Écouter',
+      pause: 'Pause',
+      resume: 'Reprendre',
+      stop: 'Arrêter',
+      autoNextChapter: 'Chap. suiv.',
+      phraseLabel: 'Passage',
+      voicesLabel: 'Voix',
+      tapHint: 'Touchez gauche/droite pour tourner la page · Centre pour le menu',
+    },
+    bibleStudies: {
+      eyebrow: 'Laboratoire biblique · Hors ligne & IA',
+      title: 'Espace d’Études Bibliques',
+      subtitle:
+        'Rassemblez versets, observation, lexique, références croisées et extraits de toutes vos autres sections (notes Bible, sermons, livres, prières, dialogues) dans un carnet structuré.',
+      newStudy: 'Nouvelle étude',
+      searchPlaceholder: 'Rechercher une étude, un passage, un thème…',
+      emptyTitle: 'Commencez votre première étude biblique',
+      emptyDesc:
+        'Choisissez un passage ou un thème, importez vos notes depuis la Bible, vos sermons ou vos livres, et construisez une étude approfondie.',
+      studyTitlePlaceholder: 'Titre de l’étude (ex : La marche par l’Esprit en Galates 5)…',
+      referenceLabel: 'Passage principal',
+      pickVerse: 'Choisir dans la Bible',
+      passageLabel: 'Texte biblique',
+      loadPassageBtn: 'Charger depuis ma Bible',
+      tabInductive: 'Étude inductive',
+      tabCrossRefs: 'Références & Dico',
+      tabSources: 'Collecter de l’app',
+      tabAi: 'Assistant IA',
+      observationLabel: '1. Observation (Que dit le texte ?)',
+      observationPlaceholder: 'Qui, quoi, où, quand, mots répétés, contrastes, structure…',
+      interpretationLabel: '2. Interprétation (Que signifie le texte ?)',
+      interpretationPlaceholder: 'Contexte historique, intention de l’auteur, vérité doctrinale…',
+      applicationLabel: '3. Application concrète',
+      applicationPlaceholder: 'Obéissance pratique, attitude à transformer, promesse à saisir…',
+      prayerLabel: '4. Prière & réponse personnelle',
+      prayerPlaceholder: 'Prière inspirée par ce passage…',
+      notesLabel: 'Synthèse & notes libres (Markdown)',
+      notesPlaceholder: 'Notes complémentaires, citations ou plan…',
+      collectSourcesTitle: 'Importer depuis les autres sections',
+      collectSourcesDesc:
+        'Récupérez en un clic vos notes de la Bible, prédications, notes de sermons, annotations de livres, journaux, déclarations ou objectifs.',
+      insertIntoStudy: 'Insérer dans l’étude',
+      sendToPreaching: 'Envoyer vers Prédication',
+      exportMarkdown: 'Exporter Markdown',
+      statusDraft: 'Brouillon',
+      statusInProgress: 'En cours',
+      statusCompleted: 'Terminée',
+      statusReady: 'Prête à enseigner',
     },
     bible: {
       read: 'Lecture',
@@ -177,33 +555,49 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
   },
   mg: {
     appName: 'Sekolin’ny Fanahy Masina',
+    navGroups: {
+      essential: 'Fototra',
+      scripture: 'Soratra Masina & Fandalinana',
+      spiritual: 'Fiainam-panahy',
+      ministry: 'Fanompoana',
+      resources: 'Loharano & IA',
+      support: 'Fanampiana & Fikirakirana',
+    },
     nav: {
       dashboard: 'Fandraisana',
       bible: 'Baiboly',
+      bibleStudies: 'Fandalinana Baiboly',
       readingPlans: 'Fandaharana famakiana',
       affirmations: 'Fanambarana',
       meditation: 'Fisaintsainana',
+      prayers: 'Vavaka & Fanelanelanana',
       preaching: 'Toriteny',
       sermonNotes: 'Naoty toriteny',
       journals: 'Diarin’ny fanahy',
       goals: 'Tanjona',
+      habits: 'Fahazarana',
       library: 'Tranomboky',
+      articles: 'Lahatsoratra kristiana',
       mediaLibrary: 'Haino aman-jery',
-      assistant: 'Mpanampy',
+      assistant: 'Mpanampy IA',
       guide: 'Torolàlana',
       settings: 'Fikirakirana & loko',
     },
     sectionTitles: {
       dashboard: 'Fandraisana',
       bible: 'Baiboly Masina & Strong’s',
+      bibleStudies: 'Toeram-pandalinana Baiboly',
       readingPlans: 'Fandaharana famakiana Baiboly',
       affirmations: 'Fanambarana & Fijerena sary an-tsaina',
       meditation: 'Fisaintsainana lalina',
+      prayers: 'Vavaka & Fanelanelanana',
       preaching: 'Atrikasa toriteny',
       sermonNotes: 'Naoty toriteny & feo',
       journals: 'Diarin’ny fanahy',
-      goals: 'Tanjona ara-panahy',
-      library: 'Tranomboky EPUB',
+      goals: 'Tanjona & Drafitr’asa',
+      habits: 'Fahazarana isan’andro',
+      library: 'Tranomboky nomerika',
+      articles: 'Lahatsoratra kristiana',
       mediaLibrary: 'Haino aman-jery eo an-toerana',
       assistant: 'Mpanampy fandalinana',
       guide: 'Torolàlana fampiasana',
@@ -242,6 +636,186 @@ export const TRANSLATIONS: Record<AppLanguage, TranslationDict> = {
       commentaries: 'Fanazavana',
       noModules: 'Mbola tsy misy diksionera na fanazavana MySword nampidirina.',
       deleteLabel: 'Hamafa',
+      loadingModules: 'Eo am-pamakiana ireo modules…',
+      retry: 'Hanandrana indray',
+      offlineLocal: 'Tsy mila aterineto (eo an-toerana)',
+      all: 'Rehetra',
+      favorites: 'Tianina',
+      save: 'Tehirizina',
+      cancel: 'Ajanona',
+      reset: 'Averina amin’ny teo aloha',
+      show: 'Aseho',
+      hide: 'Afeno',
+    },
+    dashboard: {
+      greetingPrefix: 'Miarahaba',
+      dailyMeditation: 'Fisaintsainana anio',
+      changeBg: 'Hanova sary',
+      resetBg: 'Sary fototra',
+      customizeText: 'Soratra fandraisana',
+      hideText: 'Hanafina soratra',
+      showText: 'Hampiseho soratra',
+      activeGoals: 'Tanjona mandeha',
+      avgShort: 'amin’ny ankapobeny',
+      reached: 'tratra',
+      gratitudeStreak: 'Fahafoizana fisaorana',
+      daysStreak: 'andro nifanesy',
+      notesSaved: 'naoty voatahiry',
+      prayerLife: 'Fiainam-bavaka',
+      activeSubjects: 'lohahevitra mandeha',
+      answered: 'voavaly',
+      testimonies: 'fijoroana vavolombelona',
+      libraryTitle: 'Tranomboky nomerika',
+      booksLabel: 'boky',
+      dialoguesLabel: 'resaka ara-panahy',
+      dailyShortcuts: 'Hitsin-dalana isan’andro',
+      shortcutGratitude: 'Hanoratra fisaorana',
+      shortcutGratitudeDesc: 'Fankasitrahana sy fitahiana anio',
+      shortcutDialogue: 'Resaka roa tonta',
+      shortcutDialogueDesc: 'Vavaka, famakiana Baiboly sy fahaiza-manavaka',
+      shortcutLibrary: 'Tranomboky 3D & Mpamaky',
+      shortcutLibraryDesc: 'Hamaky, hihaino feo ary hanisy naoty boky',
+      shortcutBibleStudy: 'Fandalinana Baiboly',
+      shortcutBibleStudyDesc: 'Kahie fandalinana feno sy rohy mifamatotra',
+      shortcutAssistant: 'Mpanampy fandalinana',
+      shortcutAssistantDesc: 'Handalina andininy na lohahevitra iray',
+      shortcutAffirmations: 'Fanambarana & Sary an-tsaina',
+      shortcutAffirmationsDesc: 'fanambarana · Fanisana sy fofonaina',
+      shortcutBible: 'Baiboly Masina',
+      shortcutBibleDesc: 'Famakiana, diksionera & fanazavana',
+      shortcutMeditation: 'Fisaintsainana lalina',
+      shortcutMeditationDesc: 'Feo miverimberina & feo manodidina',
+      shortcutPreaching: 'Atrikasa toriteny',
+      shortcutPreachingDesc: 'Drafitra, IA & Fomba fitoriana',
+      shortcutSermonNotes: 'Naoty toriteny',
+      shortcutSermonNotesDesc: 'Naoty & rakipeo voatsindry',
+      goalsProgress: 'Fandrosoan’ny tanjonao',
+      viewAll: 'Hijery ny rehetra',
+      noActiveGoals: 'Tsy mbola misy tanjona ara-panahy mandeha amin’izao.',
+      createGoal: 'Hamorona tanjona',
+      resumeReading: 'Hanohy ny famakiana',
+      readPct: 'voavaky',
+      openReader: 'Hanokatra ny mpamaky',
+      dailyReminders: 'Fampahatsiahivana isan’andro',
+      configure: 'Hanitsy',
+      noReminders:
+        'Tsy mbola misy fampahatsiahivana mandeha. Amboary ao amin’ny fikirakirana ny ora vavaka na famakiana.',
+      recentPrayers: 'Vavaka vao haingana',
+      open: 'Hanokatra',
+      noPrayers: 'Ampidiro ny lohahevitra hivavahanao voalohany.',
+      prayerLabel: 'Vavaka isan’andro',
+      readingLabel: 'Famakiana Baiboly & fandalinana',
+      gratitudeLabel: 'Diarin’ny fisaorana',
+      dueLabel: 'Fe-potoana',
+    },
+    heroPrefs: {
+      panelTitle: 'Soratra eo amin’ny fandraisana',
+      showOverlayText: 'Aseho ny soratra eo ambonin’ny sary fandraisana',
+      showGreetingToggle: 'Lohateny fiarahabana',
+      showEncouragementToggle: 'Teny fampaherezana',
+      showVerseToggle: 'Andininy anio',
+      greetingLabel: 'Lohateny manokana (avelao foana = Miarahaba, Anarana)',
+      greetingPlaceholder: 'Ohatra : Tongasoa eto amin’ny fitoerana masina…',
+      subtitleLabel: 'Hafatra fampaherezana manokana',
+      subtitlePlaceholder: 'Ohatra : Katsaho aloha ny fanjakan’Andriamanitra…',
+      verseRefLabel: 'Andinin-teny (Ref.)',
+      verseRefPlaceholder: 'Ohatra : Salamo 23:1',
+      verseTextLabel: 'Soratr’ilay andininy',
+      verseTextPlaceholder: 'Andininy tiana haseho…',
+      resetText: 'Averina ny fototra',
+    },
+    library: {
+      eyebrow: 'Fandalinana manokana · Tsy mila aterineto',
+      title: 'Tranomboky nomerika',
+      subtitle:
+        'Ampidiro ny boky elektronika sy rakitra fandalinana. Tehirizina eo amin’ny fitaovanao daholo ny rakitra mba ho azo vakiana tsy mila aterineto, misy talantalana 3D, famakiana feo, marika ary fanadihadiana IA.',
+      formatsAccepted: 'Rakitra ekena : EPUB · PDF · TXT · Markdown · HTML · FB2',
+      importBtn: 'Hampiditra boky / PDF',
+      extracting: 'Eo am-pamoahana ny boky…',
+      viewShelf3d: 'Talantalana 3D',
+      viewGrid: 'Karatra',
+      allThemes: 'Lohahevitra rehetra',
+      allFormats: 'Endrika rehetra',
+      allStatuses: 'Sata rehetra',
+      statusToRead: 'Hovakiana',
+      statusReading: 'Eo am-pamakiana',
+      statusFinished: 'Voavaky',
+      statusPaused: 'Miato kely',
+      emptyTitle: 'Vonona ny tranombokinao',
+      emptyDesc:
+        'Ampidiro rakitra EPUB, PDF, TXT, Markdown, HTML na FB2 mba hamakiana pejy tsirairay, hihainoana azy amin’ny feo, na hanoratana famintinana.',
+      resumeBtn: 'Hanohy',
+      openBtn: 'Hanokatra',
+      progressLabel: 'Fandrosoana',
+      missingLocalFile: 'Tsy hita eto amin’ity fitaovana ity ilay rakitra',
+      changeCover: 'Fonosana',
+      shelfCountLabel: 'boky ao amin’ny talantalana',
+    },
+    reader: {
+      libraryBack: 'Tranomboky',
+      appearanceBtn: 'Aa',
+      bookmarkBtn: 'Marika',
+      audioBtn: 'Feo',
+      aiBtn: 'Fanadihadiana IA',
+      chaptersTab: 'Fizahan-takelaka',
+      searchTab: 'Fikarohana',
+      notesTab: 'Naoty',
+      aiTab: 'Fanadihadiana IA',
+      prev: 'Teo aloha',
+      next: 'Manaraka',
+      remainingMin: 'min sisa',
+      pageLabel: 'Pejy',
+      paginatedMode: 'Pejy (mitsivalana)',
+      scrollMode: 'Mitohy (midina)',
+      audioTitle: 'Famakiana feo ny boky',
+      listen: 'Hihaino',
+      pause: 'Miato',
+      resume: 'Hanohy',
+      stop: 'Hajanona',
+      autoNextChapter: 'Toko manaraka',
+      phraseLabel: 'Andalana',
+      voicesLabel: 'Feo',
+      tapHint: 'Tsindrio havia/havanana hamadika pejy · Afovoany ho an’ny lisitra',
+    },
+    bibleStudies: {
+      eyebrow: 'Toeram-pandalinana Baiboly · Tsy mila aterineto & IA',
+      title: 'Fandalinana Baiboly Feno',
+      subtitle:
+        'Angony eto ny andininy, fandinihana, diksionera, andininy mifandraika ary naoty avy amin’ny fizarana rehetra (Baiboly, toriteny, boky, vavaka, resaka).',
+      newStudy: 'Fandalinana vaovao',
+      searchPlaceholder: 'Hitady fandalinana, andininy, lohahevitra…',
+      emptyTitle: 'Atombohy ny fandalinana Baiboly voalohany',
+      emptyDesc:
+        'Misafidiana andininy na lohahevitra iray, alao ny naoty avy any amin’ny Baiboly, toriteny na boky, dia manorata fandalinana lalina.',
+      studyTitlePlaceholder: 'Lohatenin’ny fandalinana (oh : Mandeha araka ny Fanahy - Gal 5)…',
+      referenceLabel: 'Andininy fototra',
+      pickVerse: 'Hisafidy ao amin’ny Baiboly',
+      passageLabel: 'Soratra Masina',
+      loadPassageBtn: 'Haka avy amin’ny Baiboliko',
+      tabInductive: 'Fandalinana lalina',
+      tabCrossRefs: 'Rohy & Diksionera',
+      tabSources: 'Haka avy ato amin’ny app',
+      tabAi: 'Mpanampy IA',
+      observationLabel: '1. Fandinihana (Inona no lazain’ny lahatsoratra ?)',
+      observationPlaceholder: 'Iza, inona, taiza, oviana, teny miverimberina, rafitra…',
+      interpretationLabel: '2. Fandikana (Inona no heviny ?)',
+      interpretationPlaceholder: 'Zava-nisy ara-tantara, tanjon’ny mpanoratra, fampianarana fototra…',
+      applicationLabel: '3. Fampiharana azo tsapain-tanana',
+      applicationPlaceholder: 'Fankatoavana azo atao, toe-tsaina hovana, teny fikasana…',
+      prayerLabel: '4. Vavaka & valinteny manokana',
+      prayerPlaceholder: 'Vavaka avy amin’ity andininy ity…',
+      notesLabel: 'Famintinana & naoty malalaka (Markdown)',
+      notesPlaceholder: 'Naoty fanampiny, teny nindramina na drafitra…',
+      collectSourcesTitle: 'Haka angona avy amin’ny fizarana hafa',
+      collectSourcesDesc:
+        'Alao indray tsindry ny naotinao ao amin’ny Baiboly, toriteny, naoty toriteny, boky, diary, fanambarana na tanjona.',
+      insertIntoStudy: 'Ampidirina ato',
+      sendToPreaching: 'Alefa any amin’ny Toriteny',
+      exportMarkdown: 'Avoaka Markdown',
+      statusDraft: 'Drafitra',
+      statusInProgress: 'Eo am-pandalinana',
+      statusCompleted: 'Vita',
+      statusReady: 'Vonona hampianarina',
     },
     bible: {
       read: 'Famakiana',

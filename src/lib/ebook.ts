@@ -1,8 +1,8 @@
 import DOMPurify from 'dompurify';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { parseEpubBuffer } from './epub';
-import type { ParsedEpubBook, ParsedEpubChapter } from './types';
+import { extractEpubCoverBlob, parseEpubBuffer } from './epub';
+import type { ParsedEpubBook, ParsedEpubChapter, ParsedTocEntry } from './types';
 
 // Bundle the PDF.js worker locally for 100% offline PWA / Capacitor APK reading
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -89,6 +89,7 @@ function sanitizeBookHtml(html: string): string {
   return DOMPurify.sanitize(html, {
     FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'svg'],
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'style'],
+    ADD_ATTR: ['id', 'name', 'data-epub-href'],
   });
 }
 
@@ -246,68 +247,89 @@ async function parsePdfBuffer(buffer: ArrayBuffer, fallbackTitle: string): Promi
     pageTexts.push(rebuilt.join('\n\n'));
   }
 
-  // Try to read PDF outline / bookmarks to split chapters cleanly
-  interface OutlineMark { title: string; pageIndex: number }
+  // Try to read PDF outline / bookmarks recursively to split chapters cleanly
+  interface OutlineMark { title: string; pageIndex: number; level: number }
   const marks: OutlineMark[] = [];
   try {
     const outline = await pdf.getOutline();
-    if (Array.isArray(outline)) {
-      for (const entry of outline.slice(0, 80)) {
+    type RawOutlineItem = NonNullable<typeof outline>[number];
+    const walkOutline = async (items: RawOutlineItem[], level: number) => {
+      for (const entry of items) {
+        if (marks.length >= 160) break;
         try {
-          if (!entry.title) continue;
-          let pageIdx = -1;
-          if (typeof entry.dest === 'string') {
-            const dest = await pdf.getDestination(entry.dest);
-            if (Array.isArray(dest) && dest[0]) {
-              pageIdx = await pdf.getPageIndex(dest[0] as Parameters<typeof pdf.getPageIndex>[0]);
+          if (entry.title) {
+            let pageIdx = -1;
+            if (typeof entry.dest === 'string') {
+              const dest = await pdf.getDestination(entry.dest);
+              if (Array.isArray(dest) && dest[0]) {
+                pageIdx = await pdf.getPageIndex(dest[0] as Parameters<typeof pdf.getPageIndex>[0]);
+              }
+            } else if (Array.isArray(entry.dest) && entry.dest[0]) {
+              pageIdx = await pdf.getPageIndex(entry.dest[0] as Parameters<typeof pdf.getPageIndex>[0]);
             }
-          } else if (Array.isArray(entry.dest) && entry.dest[0]) {
-            pageIdx = await pdf.getPageIndex(entry.dest[0] as Parameters<typeof pdf.getPageIndex>[0]);
+            if (pageIdx >= 0 && pageIdx < totalPages) {
+              marks.push({
+                title: entry.title.trim().slice(0, 160),
+                pageIndex: pageIdx,
+                level: Math.min(3, level),
+              });
+            }
           }
-          if (pageIdx >= 0 && pageIdx < totalPages) {
-            marks.push({ title: entry.title.trim().slice(0, 160), pageIndex: pageIdx });
+          if (Array.isArray(entry.items) && entry.items.length > 0) {
+            await walkOutline(entry.items, level + 1);
           }
         } catch {
           // ignore invalid bookmark
         }
       }
+    };
+    if (Array.isArray(outline)) {
+      await walkOutline(outline, 0);
     }
   } catch {
     // ignore missing outline
   }
 
   marks.sort((a, b) => a.pageIndex - b.pageIndex);
-  const uniqueMarks = marks.filter((m, idx) => idx === 0 || m.pageIndex !== marks[idx - 1].pageIndex);
+  const topMarks = marks.filter((m, idx) => idx === 0 || m.pageIndex !== marks[idx - 1].pageIndex);
 
   const chapters: ParsedEpubChapter[] = [];
+  const pageToChapter = new Map<number, number>();
 
-  if (uniqueMarks.length >= 2) {
-    if (uniqueMarks[0].pageIndex > 0) {
-      const slice = pageTexts.slice(0, uniqueMarks[0].pageIndex);
+  if (topMarks.length >= 2) {
+    if (topMarks[0].pageIndex > 0) {
+      const slice = pageTexts.slice(0, topMarks[0].pageIndex);
       const html = sanitizeBookHtml(
         slice
-          .map((t, i) => `<h4>Page ${i + 1}</h4>${paragraphsToHtml(t)}`)
+          .map((t, i) => `<h4 id="pdf-page-${i + 1}">Page ${i + 1}</h4>${paragraphsToHtml(t)}`)
           .join('\n')
       );
       const plain = slice.join('\n\n').replace(/\s+/g, ' ').trim();
       if (plain.length > 5) {
-        chapters.push({ index: chapters.length, title: 'Préliminaires', href: 'pdf-0', html, text: plain });
+        const chIdx = chapters.length;
+        for (let p = 0; p < topMarks[0].pageIndex; p += 1) pageToChapter.set(p, chIdx);
+        chapters.push({ index: chIdx, title: 'Préliminaires', href: 'pdf-0', html, text: plain });
       }
     }
-    for (let i = 0; i < uniqueMarks.length; i += 1) {
-      const start = uniqueMarks[i].pageIndex;
-      const end = i + 1 < uniqueMarks.length ? uniqueMarks[i + 1].pageIndex : totalPages;
+    for (let i = 0; i < topMarks.length; i += 1) {
+      const start = topMarks[i].pageIndex;
+      const end = i + 1 < topMarks.length ? topMarks[i + 1].pageIndex : totalPages;
       const slice = pageTexts.slice(start, end);
       const plain = slice.join('\n\n').replace(/\s+/g, ' ').trim();
       if (plain.length < 5) continue;
+      const chIdx = chapters.length;
+      for (let p = start; p < end; p += 1) pageToChapter.set(p, chIdx);
       const html = sanitizeBookHtml(
         slice
-          .map((t, offset) => `<p><strong>Page ${start + offset + 1}</strong></p>${paragraphsToHtml(t)}`)
+          .map(
+            (t, offset) =>
+              `<p id="pdf-page-${start + offset + 1}"><strong>Page ${start + offset + 1}</strong></p>${paragraphsToHtml(t)}`
+          )
           .join('\n<hr/>\n')
       );
       chapters.push({
-        index: chapters.length,
-        title: uniqueMarks[i].title,
+        index: chIdx,
+        title: topMarks[i].title,
         href: `pdf-${start + 1}`,
         html,
         text: plain,
@@ -320,19 +342,21 @@ async function parsePdfBuffer(buffer: ArrayBuffer, fallbackTitle: string): Promi
       const slice = pageTexts.slice(start, end);
       const plain = slice.join('\n\n').replace(/\s+/g, ' ').trim();
       if (!plain) continue;
+      const chIdx = chapters.length;
+      for (let p = start; p < end; p += 1) pageToChapter.set(p, chIdx);
       const label =
         end - start === 1 ? `Page ${start + 1}` : `Pages ${start + 1} à ${end}`;
       const html = sanitizeBookHtml(
         slice
           .map((t, offset) =>
             groupSize === 1
-              ? paragraphsToHtml(t)
-              : `<h3>Page ${start + offset + 1}</h3>${paragraphsToHtml(t)}`
+              ? `<div id="pdf-page-${start + offset + 1}">${paragraphsToHtml(t)}</div>`
+              : `<h3 id="pdf-page-${start + offset + 1}">Page ${start + offset + 1}</h3>${paragraphsToHtml(t)}`
           )
           .join('\n')
       );
       chapters.push({
-        index: chapters.length,
+        index: chIdx,
         title: label,
         href: `pdf-${start + 1}`,
         html,
@@ -347,7 +371,26 @@ async function parsePdfBuffer(buffer: ArrayBuffer, fallbackTitle: string): Promi
     );
   }
 
-  return { title, author, language, chapters };
+  const toc: ParsedTocEntry[] = [];
+  for (const m of marks) {
+    const chIdx = pageToChapter.get(m.pageIndex);
+    if (chIdx !== undefined) {
+      toc.push({
+        label: m.title,
+        chapterIndex: chIdx,
+        anchor: `pdf-page-${m.pageIndex + 1}`,
+        level: m.level,
+      });
+    }
+  }
+
+  return {
+    title,
+    author,
+    language,
+    chapters,
+    toc: toc.length > 0 ? toc : chapters.map((c) => ({ label: c.title, chapterIndex: c.index, level: 0 })),
+  };
 }
 
 function decodeTextBuffer(buffer: ArrayBuffer): string {
@@ -535,4 +578,37 @@ export async function parseEbookBuffer(
     default:
       return { parsed: await parseEpubBuffer(buffer), format: 'epub' };
   }
+}
+
+export async function extractEbookCoverBlob(
+  buffer: ArrayBuffer,
+  format: SupportedEbookFormat
+): Promise<Blob | null> {
+  if (format === 'epub') {
+    return extractEpubCoverBlob(buffer);
+  }
+  if (format === 'pdf') {
+    try {
+      const dataCopy = new Uint8Array(buffer.slice(0));
+      const pdf = await pdfjsLib.getDocument({ data: dataCopy }).promise;
+      if (pdf.numPages < 1) return null;
+      const page = await pdf.getPage(1);
+      const viewport = page.getViewport({ scale: 1 });
+      const targetWidth = 420;
+      const scale = targetWidth / Math.max(1, viewport.width);
+      const scaledViewport = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(scaledViewport.width);
+      canvas.height = Math.round(scaledViewport.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      await page.render({ canvas, canvasContext: ctx, viewport: scaledViewport }).promise;
+      return new Promise((resolve) => {
+        canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.82);
+      });
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
+  BookOpenCheck,
   CalendarDays,
   Cloud,
   Compass,
@@ -9,6 +10,7 @@ import {
   Film,
   Flame,
   HardDrive,
+  HandHeart,
   Headphones,
   HelpCircle,
   Home,
@@ -17,6 +19,8 @@ import {
   MessageSquare,
   Mic,
   Moon,
+  Newspaper,
+  Repeat,
   Search,
   Settings,
   Sparkles,
@@ -30,14 +34,33 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { useLanguage } from './context/LanguageContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
+import {
+  initGlobalBackRouter,
+  pushBackHistoryState,
+  registerBackListener,
+  useBackOverlay,
+} from './lib/backNavigation';
+import {
+  subscribeContentHandoff,
+  subscribeOpenBibleRef,
+  subscribeSermonTransfer,
+  type BibleReturnTarget,
+  type HandoffTarget,
+} from './lib/handoff';
+import { parseBibleReferenceString } from './lib/bibleStudies';
 import { getPresetReadingPlans, loadReadingPlanProgress } from './lib/readingPlans';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
+import { HabitsView } from './views/HabitsView';
+import { ArticlesView } from './views/ArticlesView';
+import { installAiUsageTracker } from './lib/aiUsage';
 import { BibleView, type BibleJumpTarget } from './views/BibleView';
+import { BibleStudiesView } from './views/BibleStudiesView';
 import { ReadingPlansView } from './views/ReadingPlansView';
 import { AffirmationsView } from './views/AffirmationsView';
 import { PreachingView } from './views/PreachingView';
 import { SermonNotesView } from './views/SermonNotesView';
+import { IntercessionView } from './views/IntercessionView';
 import { MeditationView } from './views/MeditationView';
 import { JournalsView } from './views/JournalsView';
 import { LibraryView } from './views/LibraryView';
@@ -45,21 +68,55 @@ import { MediaLibraryView } from './views/MediaLibraryView';
 import { AssistantView } from './views/AssistantView';
 import { GuideView } from './views/GuideView';
 import { SettingsView } from './views/SettingsView';
-import type { AppSection, JournalTab, VerseHandoff } from './lib/types';
+import type { AppSection, JournalTab, PrayerRequest, SermonTransferPayload, VerseHandoff } from './lib/types';
 
-const NAV_ITEMS: { id: AppSection; label: string; icon: typeof Home }[] = [
-  { id: 'dashboard', label: 'Accueil', icon: Home },
-  { id: 'bible', label: 'Bible', icon: BookMarked },
-  { id: 'readingPlans', label: 'Plans de lecture', icon: CalendarDays },
-  { id: 'affirmations', label: 'Déclarations', icon: Flame },
-  { id: 'meditation', label: 'Méditation', icon: Sparkles },
-  { id: 'preaching', label: 'Prédication', icon: Mic },
-  { id: 'sermonNotes', label: 'Notes de sermon', icon: Headphones },
-  { id: 'journals', label: 'Journaux', icon: Feather },
-  { id: 'goals', label: 'Objectifs', icon: Compass },
-  { id: 'library', label: 'Bibliothèque', icon: BookOpen },
-  { id: 'mediaLibrary', label: 'Médiathèque', icon: Film },
-  { id: 'assistant', label: 'Assistant', icon: MessageSquare },
+type NavGroupKey = 'essential' | 'scripture' | 'spiritual' | 'ministry' | 'resources';
+
+const NAV_GROUPS: {
+  group: NavGroupKey;
+  items: { id: AppSection; icon: typeof Home }[];
+}[] = [
+  {
+    group: 'essential',
+    items: [
+      { id: 'dashboard', icon: Home },
+      { id: 'goals', icon: Compass },
+      { id: 'habits', icon: Repeat },
+    ],
+  },
+  {
+    group: 'scripture',
+    items: [
+      { id: 'bible', icon: BookMarked },
+      { id: 'bibleStudies', icon: BookOpenCheck },
+      { id: 'readingPlans', icon: CalendarDays },
+    ],
+  },
+  {
+    group: 'spiritual',
+    items: [
+      { id: 'affirmations', icon: Flame },
+      { id: 'meditation', icon: Sparkles },
+      { id: 'journals', icon: Feather },
+    ],
+  },
+  {
+    group: 'ministry',
+    items: [
+      { id: 'prayers', icon: HandHeart },
+      { id: 'preaching', icon: Mic },
+      { id: 'sermonNotes', icon: Headphones },
+    ],
+  },
+  {
+    group: 'resources',
+    items: [
+      { id: 'library', icon: BookOpen },
+      { id: 'articles', icon: Newspaper },
+      { id: 'mediaLibrary', icon: Film },
+      { id: 'assistant', icon: MessageSquare },
+    ],
+  },
 ];
 
 const MOBILE_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
@@ -73,14 +130,18 @@ const MOBILE_TABS: { id: AppSection; label: string; icon: typeof Home }[] = [
 const SECTION_TITLES: Record<AppSection, string> = {
   dashboard: 'Accueil',
   bible: 'Sainte Bible & Strong’s',
+  bibleStudies: 'Espace d’Études Bibliques',
   readingPlans: 'Plans de lecture biblique',
   affirmations: 'Déclarations & Visualisation',
   meditation: 'Méditation profonde',
+  prayers: 'Prières & Intercession',
   preaching: 'Atelier de prédication',
   sermonNotes: 'Notes de sermon & audio',
   journals: 'Journaux personnels',
-  goals: 'Objectifs spirituels',
-  library: 'Bibliothèque EPUB',
+  goals: 'Objectifs & Plan d’action',
+  habits: 'Habitudes quotidiennes',
+  library: 'Bibliothèque numérique',
+  articles: 'Articles chrétiens',
   mediaLibrary: 'Médiathèque locale',
   assistant: 'Assistant d’étude',
   guide: 'Guide d’utilisation',
@@ -88,15 +149,18 @@ const SECTION_TITLES: Record<AppSection, string> = {
 };
 
 function AppShell() {
-  const { loadingData, profile, theme, toggleTheme, syncMode, user, cfLicense, toast } =
+  const { loadingData, profile, theme, toggleTheme, syncMode, user, cfLicense, toast, showToast } =
     useWorkspace();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [section, setSection] = useState<AppSection>('dashboard');
   const [prevSection, setPrevSection] = useState<AppSection>('dashboard');
   const [journalTab, setJournalTab] = useState<JournalTab>('gratitude');
   const [initialBookId, setInitialBookId] = useState<string | null>(null);
   const [pendingVerse, setPendingVerse] = useState<VerseHandoff | null>(null);
+  const [pendingSermonTransfer, setPendingSermonTransfer] = useState<SermonTransferPayload | null>(null);
+  const [linkedPrayer, setLinkedPrayer] = useState<PrayerRequest | null>(null);
   const [bibleJump, setBibleJump] = useState<BibleJumpTarget | null>(null);
+  const [bibleReturnTarget, setBibleReturnTarget] = useState<BibleReturnTarget | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [readingReminderBanner, setReadingReminderBanner] = useState<{
@@ -105,105 +169,173 @@ function AppShell() {
   } | null>(null);
   const lastReminderKeyRef = useRef<string>('');
   const bibleBackInterceptorRef = useRef<(() => boolean) | null>(null);
-  const mobileMenuOpenRef = useRef(false);
-  const searchOpenRef = useRef(false);
   const sectionRef = useRef<AppSection>('dashboard');
-  const ignorePopRef = useRef(false);
+  const journalTabRef = useRef<JournalTab>('gratitude');
+  const navStackRef = useRef<Array<{ section: AppSection; journalTab?: JournalTab }>>([
+    { section: 'dashboard' },
+  ]);
 
-  mobileMenuOpenRef.current = mobileMenuOpen;
-  searchOpenRef.current = searchOpen;
   sectionRef.current = section;
+  journalTabRef.current = journalTab;
 
-  const pushHistory = useCallback((next: AppSection, nextJournalTab?: JournalTab) => {
-    try {
-      window.history.pushState(
-        { eseApp: true, section: next, journalTab: nextJournalTab },
-        ''
-      );
-    } catch {
-      // ignore
+  // Synchronize global overlays (search modal, mobile menu) with Android Back
+  useBackOverlay('app-global-search', searchOpen, 200, () => setSearchOpen(false));
+  useBackOverlay('app-mobile-menu', mobileMenuOpen, 190, () => setMobileMenuOpen(false));
+
+  // Fallback registration for BibleView prop-based interceptor
+  useEffect(() => {
+    return registerBackListener('app-bible-prop-fallback', 30, () => {
+      if (sectionRef.current === 'bible' && bibleBackInterceptorRef.current?.()) {
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Section-level back navigation through the visited screens stack
+  useEffect(() => {
+    return registerBackListener('app-section-nav', 10, () => {
+      if (navStackRef.current.length > 1) {
+        navStackRef.current.pop();
+        const target = navStackRef.current[navStackRef.current.length - 1];
+        setSection(target.section);
+        if (target.journalTab) setJournalTab(target.journalTab);
+        return true;
+      }
+      if (sectionRef.current !== 'dashboard') {
+        navStackRef.current = [{ section: 'dashboard' }];
+        setSection('dashboard');
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Initialize unified Android hardware back button & browser popstate router
+  useEffect(() => {
+    installAiUsageTracker();
+    return initGlobalBackRouter({
+      onRootBackAttempt: () => {
+        showToast(
+          language === 'mg'
+            ? 'Tsindrio indray ny Miverina raha hiala.'
+            : 'Appuyez encore une fois sur Retour pour quitter.'
+        );
+      },
+      onRootDoubleBackExit: () => {
+        try {
+          if (window.history.length > 1) {
+            window.history.back();
+          }
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }, [showToast, language]);
+
+  const pushSectionStep = useCallback((next: AppSection, nextJournalTab?: JournalTab) => {
+    const stack = navStackRef.current;
+    const top = stack[stack.length - 1];
+    if (!top || top.section !== next || (nextJournalTab && top.journalTab !== nextJournalTab)) {
+      if (next === 'dashboard') {
+        navStackRef.current = [{ section: 'dashboard' }];
+      } else {
+        stack.push({ section: next, journalTab: nextJournalTab });
+        if (stack.length > 30) {
+          navStackRef.current = [{ section: 'dashboard' }, ...stack.slice(-24)];
+        }
+      }
+      pushBackHistoryState(`section-${next}`);
     }
   }, []);
 
-  // Seed initial history entry so Android Back button navigates inside the app
-  useEffect(() => {
-    try {
-      if (!window.history.state?.eseApp) {
-        window.history.replaceState({ eseApp: true, section: 'dashboard' }, '');
-      }
-    } catch {
-      // ignore
-    }
-    const onPopState = (ev: PopStateEvent) => {
-      if (ignorePopRef.current) {
-        ignorePopRef.current = false;
-        return;
-      }
-      // 1. Close global overlays first
-      if (searchOpenRef.current) {
-        setSearchOpen(false);
-        pushHistory(sectionRef.current);
-        return;
-      }
-      if (mobileMenuOpenRef.current) {
-        setMobileMenuOpen(false);
-        pushHistory(sectionRef.current);
-        return;
-      }
-      // 2. Let BibleView intercept (modals / sub-tabs / selection)
-      if (sectionRef.current === 'bible' && bibleBackInterceptorRef.current?.()) {
-        pushHistory('bible');
-        return;
-      }
-      // 3. Otherwise step back to the previous app section in history
-      const state = ev.state as { eseApp?: boolean; section?: AppSection; journalTab?: JournalTab } | null;
-      if (state?.eseApp && state.section) {
-        setSection(state.section);
-        if (state.journalTab) setJournalTab(state.journalTab);
-      } else if (sectionRef.current !== 'dashboard') {
-        setSection('dashboard');
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [pushHistory]);
-
   const handleNavigate = useCallback(
     (next: AppSection, nextJournalTab?: JournalTab, bookId?: string) => {
+      if (next !== 'bible') {
+        setBibleReturnTarget(null);
+      }
       setSection((curr) => {
         if (curr !== next) {
           setPrevSection(curr);
-          pushHistory(next, nextJournalTab);
         }
         return next;
       });
+      pushSectionStep(next, nextJournalTab);
       if (nextJournalTab) setJournalTab(nextJournalTab);
       if (bookId) setInitialBookId(bookId);
       setMobileMenuOpen(false);
     },
-    [pushHistory]
+    [pushSectionStep]
   );
 
   const handleSendVerseTo = useCallback(
-    (
-      target: 'preaching' | 'meditation' | 'dialogue' | 'affirmations',
-      handoff: VerseHandoff
-    ) => {
+    (target: HandoffTarget, handoff: VerseHandoff) => {
       setPendingVerse(handoff);
-      if (target === 'dialogue') {
+      if (target === 'dialogue' || target === 'instructions') {
         setPrevSection(sectionRef.current);
-        setJournalTab('dialogue');
+        setJournalTab(target);
         setSection('journals');
-        pushHistory('journals', 'dialogue');
+        pushSectionStep('journals', target);
       } else {
         setPrevSection(sectionRef.current);
         setSection(target);
-        pushHistory(target);
+        pushSectionStep(target);
       }
       setMobileMenuOpen(false);
     },
-    [pushHistory]
+    [pushSectionStep]
   );
+
+  useEffect(() => {
+    return subscribeContentHandoff(({ target, payload }) => {
+      handleSendVerseTo(target, payload);
+    });
+  }, [handleSendVerseTo]);
+
+  useEffect(() => {
+    return subscribeSermonTransfer((payload) => {
+      setPendingSermonTransfer(payload);
+      setPrevSection(sectionRef.current);
+      setSection('preaching');
+      pushSectionStep('preaching');
+      setMobileMenuOpen(false);
+    });
+  }, [pushSectionStep]);
+
+  useEffect(() => {
+    return subscribeOpenBibleRef((detail) => {
+      const originSection = sectionRef.current;
+      const originTab = originSection === 'journals' ? journalTabRef.current : undefined;
+      let targetBook = detail.bookNumber;
+      let targetChapter = detail.chapter;
+      let targetVerse = detail.verse;
+      if (!targetBook || !targetChapter) {
+        const parsed = parseBibleReferenceString(detail.reference);
+        if (parsed) {
+          targetBook = parsed.bookNumber;
+          targetChapter = parsed.chapter;
+          targetVerse = parsed.verseStart;
+        }
+      }
+      if (!targetBook || !targetChapter) {
+        showToast(`Référence « ${detail.reference} » introuvable dans le canon biblique.`);
+        return;
+      }
+      if (originSection !== 'bible') {
+        const label =
+          originSection === 'journals' && originTab
+            ? `${t.nav.journals} · ${originTab === 'instructions' ? 'Instructions' : originTab === 'dialogue' ? 'Dialogue' : originTab === 'testimonies' ? 'Témoignages' : 'Gratitude'}`
+            : t.nav[originSection] || SECTION_TITLES[originSection] || 'Notes';
+        setBibleReturnTarget({ section: originSection, journalTab: originTab, label });
+        setPrevSection(originSection);
+      }
+      setBibleJump({ bookNumber: targetBook, chapter: targetChapter, verse: targetVerse });
+      setSection('bible');
+      pushSectionStep('bible');
+      setMobileMenuOpen(false);
+    });
+  }, [pushSectionStep, showToast, t.nav]);
 
   // Cmd/Ctrl+K global search shortcut
   useEffect(() => {
@@ -278,7 +410,7 @@ function AppShell() {
       ? 'Firebase connecté'
       : syncMode === 'cloudflare' && cfLicense?.active
         ? `Cloudflare · ${cfLicense.plan || 'Pro'}`
-        : 'Hors ligne (local)';
+        : t.common.offlineLocal;
 
   return (
     <div className="app-canvas flex min-h-screen w-full overflow-x-clip">
@@ -295,32 +427,42 @@ function AppShell() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto p-4">
-          {NAV_ITEMS.map(({ id, icon: Icon }) => {
-            const active = section === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleNavigate(id)}
-                className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
-                  active
-                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
-                    : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{t.nav[id]}</span>
-              </button>
-            );
-          })}
+        <nav className="flex-1 space-y-4 overflow-y-auto p-3.5">
+          {NAV_GROUPS.map(({ group, items }) => (
+            <div key={group} className="space-y-1">
+              <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--app-ink-muted)]/75">
+                {t.navGroups[group]}
+              </p>
+              {items.map(({ id, icon: Icon }) => {
+                const active = section === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => handleNavigate(id)}
+                    className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors ${
+                      active
+                        ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                        : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{t.nav[id]}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="space-y-1 border-t border-[var(--app-border)] p-4">
+        <div className="space-y-1 border-t border-[var(--app-border)] p-3.5">
+          <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--app-ink-muted)]/75">
+            {t.navGroups.support}
+          </p>
           <button
             type="button"
             onClick={() => handleNavigate('guide')}
-            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
+            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors ${
               section === 'guide'
                 ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
                 : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
@@ -332,7 +474,7 @@ function AppShell() {
           <button
             type="button"
             onClick={() => handleNavigate('settings')}
-            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3.5 py-2.5 text-sm transition-colors ${
+            className={`flex w-full shrink-0 cursor-pointer items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-sm transition-colors ${
               section === 'settings'
                 ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
                 : 'text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-ink)]'
@@ -382,46 +524,58 @@ function AppShell() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-              {NAV_ITEMS.map(({ id, icon: Icon }) => (
+            <nav className="flex-1 space-y-4 overflow-y-auto p-3">
+              {NAV_GROUPS.map(({ group, items }) => (
+                <div key={group} className="space-y-1">
+                  <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--app-ink-muted)]/75">
+                    {t.navGroups[group]}
+                  </p>
+                  {items.map(({ id, icon: Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleNavigate(id)}
+                      className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
+                        section === id
+                          ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                          : 'text-[var(--app-ink-muted)]'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      <span className="truncate">{t.nav[id]}</span>
+                    </button>
+                  ))}
+                </div>
+              ))}
+              <div className="space-y-1 border-t border-[var(--app-border)] pt-3">
+                <p className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--app-ink-muted)]/75">
+                  {t.navGroups.support}
+                </p>
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => handleNavigate(id)}
+                  onClick={() => handleNavigate('guide')}
                   className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
-                    section === id
+                    section === 'guide'
                       ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
                       : 'text-[var(--app-ink-muted)]'
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{t.nav[id]}</span>
+                  <HelpCircle className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{t.common.guide}</span>
                 </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => handleNavigate('guide')}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
-                  section === 'guide'
-                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
-                    : 'text-[var(--app-ink-muted)]'
-                }`}
-              >
-                <HelpCircle className="h-4 w-4 shrink-0" />
-                <span className="truncate">{t.common.guide}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleNavigate('settings')}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
-                  section === 'settings'
-                    ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
-                    : 'text-[var(--app-ink-muted)]'
-                }`}
-              >
-                <Settings className="h-4 w-4 shrink-0" />
-                <span className="truncate">{t.common.settingsThemes}</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('settings')}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 text-sm ${
+                    section === 'settings'
+                      ? 'bg-[var(--app-accent-soft)] font-medium text-[var(--app-accent)]'
+                      : 'text-[var(--app-ink-muted)]'
+                  }`}
+                >
+                  <Settings className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{t.common.settingsThemes}</span>
+                </button>
+              </div>
             </nav>
             <div className="border-t border-[var(--app-border)] px-4 py-3 text-[11px] text-[var(--app-ink-muted)]">
               {syncLabel}
@@ -535,9 +689,44 @@ function AppShell() {
                   onSendToAffirmations={(v) => handleSendVerseTo('affirmations', v)}
                   initialJump={bibleJump}
                   onConsumeInitialJump={() => setBibleJump(null)}
-                  onBack={() => setSection(prevSection === 'bible' ? 'dashboard' : prevSection)}
+                  returnTarget={bibleReturnTarget}
+                  onReturnToNote={() => {
+                    if (!bibleReturnTarget) return;
+                    const dest = bibleReturnTarget;
+                    setBibleReturnTarget(null);
+                    setSection(dest.section);
+                    if (dest.journalTab) setJournalTab(dest.journalTab);
+                    pushSectionStep(dest.section, dest.journalTab);
+                  }}
+                  onBack={() => {
+                    if (bibleReturnTarget) {
+                      const dest = bibleReturnTarget;
+                      setBibleReturnTarget(null);
+                      setSection(dest.section);
+                      if (dest.journalTab) setJournalTab(dest.journalTab);
+                      pushSectionStep(dest.section, dest.journalTab);
+                    } else {
+                      setSection(prevSection === 'bible' ? 'dashboard' : prevSection);
+                    }
+                  }}
                   registerBackHandler={(fn) => {
                     bibleBackInterceptorRef.current = fn;
+                  }}
+                />
+              )}
+              {section === 'bibleStudies' && (
+                <BibleStudiesView
+                  pendingVerse={pendingVerse}
+                  onConsumePendingVerse={() => setPendingVerse(null)}
+                  onSendToPreaching={(payload) => {
+                    setPrevSection('bibleStudies');
+                    setPendingVerse(payload);
+                    handleNavigate('preaching');
+                  }}
+                  onOpenBibleRef={(bookNumber, chapter, verse) => {
+                    setPrevSection('bibleStudies');
+                    setBibleJump({ bookNumber, chapter, verse });
+                    handleNavigate('bible');
                   }}
                 />
               )}
@@ -546,8 +735,7 @@ function AppShell() {
                   onOpenPassage={(bookNumber, chapter, verse) => {
                     setPrevSection('readingPlans');
                     setBibleJump({ bookNumber, chapter, verse });
-                    setSection('bible');
-                    pushHistory('bible');
+                    handleNavigate('bible');
                   }}
                 />
               )}
@@ -558,37 +746,61 @@ function AppShell() {
                   onNavigateSection={(sec) => handleNavigate(sec)}
                 />
               )}
+              {section === 'prayers' && (
+                <IntercessionView
+                  onCreateTestimonyFromPrayer={(prayer) => {
+                    setLinkedPrayer(prayer);
+                    handleNavigate('journals', 'testimonies');
+                  }}
+                />
+              )}
               {section === 'preaching' && (
                 <PreachingView
                   pendingVerse={pendingVerse}
                   onConsumePendingVerse={() => setPendingVerse(null)}
+                  pendingSermonTransfer={pendingSermonTransfer}
+                  onConsumePendingSermonTransfer={() => setPendingSermonTransfer(null)}
                 />
               )}
-              {section === 'sermonNotes' && <SermonNotesView />}
+              {section === 'sermonNotes' && (
+                <SermonNotesView
+                  pendingVerse={pendingVerse}
+                  onConsumePendingVerse={() => setPendingVerse(null)}
+                />
+              )}
               {section === 'meditation' && (
                 <MeditationView
                   pendingVerse={pendingVerse}
                   onConsumePendingVerse={() => setPendingVerse(null)}
                 />
               )}
-              {section === 'goals' && <GoalsView />}
+              {section === 'goals' && <GoalsView onNavigate={handleNavigate} />}
+              {section === 'habits' && <HabitsView onNavigate={handleNavigate} />}
+              {section === 'articles' && <ArticlesView />}
               {section === 'journals' && (
                 <JournalsView
                   activeTab={journalTab}
                   onChangeTab={setJournalTab}
                   pendingVerse={pendingVerse}
                   onConsumePendingVerse={() => setPendingVerse(null)}
+                  linkedPrayer={linkedPrayer}
+                  onClearLinkedPrayer={() => setLinkedPrayer(null)}
                 />
               )}
               {section === 'library' && (
                 <LibraryView
                   initialBookId={initialBookId}
                   onConsumeInitialBook={() => setInitialBookId(null)}
+                  onSendToPreaching={(payload) => {
+                    setPrevSection('library');
+                    setPendingVerse(payload);
+                    handleNavigate('preaching');
+                  }}
                 />
               )}
               {section === 'mediaLibrary' && <MediaLibraryView />}
               {section === 'assistant' && <AssistantView />}
-              {section === 'guide' && <GuideView onNavigate={(sec) => handleNavigate(sec)} />}
+              {section === 'guide' && <GuideView onNavigate={handleNavigate} />}
               {section === 'settings' && <SettingsView onOpenGuide={() => handleNavigate('guide')} />}
             </>
           )}

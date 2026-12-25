@@ -4,6 +4,7 @@ import { formatFrenchDate, TESTIMONY_CATEGORIES, todayIso } from '../../lib/cons
 import { exportTestimonyMarkdown } from '../../lib/exportData';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
+import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../../lib/handoff';
 import { CategorySelect } from '../../components/CategorySelect';
 import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
@@ -21,8 +22,12 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
   const {
     categories: testimonyCategories,
     customCategories: customTestimonyCategories,
+    hiddenDefaults: hiddenTestimonyCategories,
+    labelOverrides: testimonyCategoryOverrides,
     addCategory: addTestimonyCategory,
+    renameCategory: renameTestimonyCategory,
     removeCategory: removeTestimonyCategory,
+    restoreDefaults: restoreTestimonyCategories,
   } = useSectionCategories('testimonies', TESTIMONY_CATEGORIES);
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -201,7 +206,11 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
                 categories={testimonyCategories}
                 customCategories={customTestimonyCategories}
                 onAddCategory={addTestimonyCategory}
+                onRenameCategory={renameTestimonyCategory}
                 onRemoveCustomCategory={removeTestimonyCategory}
+                onRestoreDefaults={restoreTestimonyCategories}
+                hasHiddenDefaults={hiddenTestimonyCategories.length > 0}
+                labelOverrides={testimonyCategoryOverrides}
                 selectClassName="min-h-[40px] min-w-0 flex-1 rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3.5 py-2 text-sm dark:border-[#2A2F38] dark:bg-[#111316]"
               />
             </div>
@@ -326,9 +335,18 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
               className="bg-white dark:bg-[#191C21] border border-[#E4DFD6] dark:border-[#2A2F38] rounded-xl p-6 flex flex-col justify-between gap-4"
             >
               <div className="space-y-2">
-                <p className="text-xs text-[#8B6D3B] dark:text-[#C4A56E]">
-                  {t.category} · {formatFrenchDate(t.date)}
-                  {t.scriptureRef ? ` · ${t.scriptureRef}` : ''}
+                <p className="flex flex-wrap items-center gap-1.5 text-xs text-[#8B6D3B] dark:text-[#C4A56E]">
+                  <span>{testimonyCategoryOverrides[t.category] || t.category} · {formatFrenchDate(t.date)}</span>
+                  {t.scriptureRef && (
+                    <button
+                      type="button"
+                      onClick={() => dispatchOpenBibleRef({ reference: t.scriptureRef! })}
+                      title={`Ouvrir ${t.scriptureRef} dans la Bible`}
+                      className="cursor-pointer font-semibold text-[var(--app-accent)] underline decoration-[var(--app-accent)]/40 underline-offset-2 hover:decoration-[var(--app-accent)]"
+                    >
+                      · {t.scriptureRef}
+                    </button>
+                  )}
                 </p>
                 <h3 className="font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
                   {t.title}
@@ -393,9 +411,10 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
         onClose={() => setVersePickerOpen(false)}
         title="Associer un verset au témoignage"
         onSelect={(h) => {
+          const snippet = formatVerseInsertSnippet(h);
           setScriptureRef(h.reference.slice(0, 160));
           setContent((prev) =>
-            prev ? `${prev}\n\n« ${h.text} » (${h.reference})` : `« ${h.text} » (${h.reference})\n\n`
+            prev ? `${prev}\n\n${snippet}` : `${snippet}\n\n`
           );
         }}
       />

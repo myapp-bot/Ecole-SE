@@ -1,20 +1,26 @@
 export type AppSection =
   | 'dashboard'
   | 'bible'
+  | 'bibleStudies'
   | 'readingPlans'
   | 'affirmations'
   | 'meditation'
+  | 'prayers'
   | 'preaching'
   | 'sermonNotes'
   | 'journals'
   | 'goals'
+  | 'habits'
   | 'library'
+  | 'articles'
   | 'mediaLibrary'
   | 'assistant'
   | 'guide'
   | 'settings';
 
-export type JournalTab = 'gratitude' | 'dialogue' | 'prayers' | 'testimonies';
+export type BookReadingStatus = 'to_read' | 'reading' | 'finished' | 'paused';
+
+export type JournalTab = 'gratitude' | 'dialogue' | 'instructions' | 'testimonies';
 
 export type AppThemeId = 'alabaster' | 'ivory' | 'sage' | 'night' | 'obsidian';
 export type SyncMode = 'local' | 'firebase' | 'cloudflare';
@@ -100,6 +106,7 @@ export interface UserProfile {
   aiAccessPrayers?: boolean;
   aiAccessTestimonies?: boolean;
   aiAccessBooks?: boolean;
+  aiAccessDivineInstructions?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -207,6 +214,31 @@ export interface Testimony {
   updatedAt?: unknown;
 }
 
+export type DivineInstructionSource =
+  | 'prayer'
+  | 'word'
+  | 'dream_vision'
+  | 'counsel'
+  | 'circumstance'
+  | 'other';
+
+export type DivineInstructionStatus = 'discern' | 'applying' | 'fulfilled' | 'archived';
+
+export interface DivineInstruction {
+  id: string;
+  ownerId: string;
+  title: string;
+  date: string;
+  source: DivineInstructionSource;
+  status: DivineInstructionStatus;
+  instruction: string;
+  scriptureRef?: string;
+  confirmation?: string;
+  obedienceSteps?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface BookMetadata {
   id: string;
   ownerId: string;
@@ -265,6 +297,14 @@ export interface AiMessage {
   createdAt?: unknown;
 }
 
+export interface ParsedTocEntry {
+  label: string;
+  chapterIndex: number;
+  href?: string;
+  anchor?: string;
+  level?: number;
+}
+
 export interface ParsedEpubChapter {
   index: number;
   title: string;
@@ -278,6 +318,7 @@ export interface ParsedEpubBook {
   author: string;
   language?: string;
   chapters: ParsedEpubChapter[];
+  toc?: ParsedTocEntry[];
 }
 
 // --- BIBLE MODULE ---
@@ -391,6 +432,8 @@ export interface Sermon {
 }
 
 // --- SERMON NOTES & AUDIO ---
+export type SermonNoteType = 'classic' | 'structured';
+
 export interface SermonNote {
   id: string;
   ownerId: string;
@@ -402,7 +445,14 @@ export interface SermonNote {
   date: string;
   scriptureRef?: string;
   tags?: string;
+  noteType?: SermonNoteType;
   notes?: string;
+  centralIdea?: string;
+  introduction?: string;
+  structuredPoints?: string;
+  illustrations?: string;
+  applications?: string;
+  conclusion?: string;
   personalWord?: string;
   aiSummary?: string;
   hasAudio: boolean;
@@ -412,6 +462,22 @@ export interface SermonNote {
   markers?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface SermonTransferPayload {
+  title: string;
+  speaker?: string;
+  church?: string;
+  series?: string;
+  scriptureRef?: string;
+  centralIdea?: string;
+  introduction?: string;
+  development?: string;
+  structuredPoints?: string;
+  illustrations?: string;
+  applications?: string;
+  conclusion?: string;
+  pulpitNotes?: string;
 }
 
 // --- DEEP MEDITATION STUDIO ---
@@ -440,4 +506,9 @@ export interface VerseHandoff {
   reference: string;
   text: string;
   versionName?: string;
+  insertMode?: 'full' | 'ref_only';
+  bookNumber?: number;
+  chapter?: number;
+  verseStart?: number;
+  verseEnd?: number;
 }

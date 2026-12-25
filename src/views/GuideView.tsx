@@ -2,344 +2,508 @@ import { useMemo, useState } from 'react';
 import {
   BookMarked,
   BookOpen,
+  BookOpenCheck,
+  CalendarDays,
   ChevronDown,
   ChevronRight,
-  Cloud,
   Compass,
   Feather,
   Flame,
-  HardDrive,
+  HandHeart,
   Headphones,
   HelpCircle,
-  KeyRound,
+  Home,
+  Link2,
   MessageSquare,
   Mic,
+  Newspaper,
   Palette,
+  Repeat,
   Search,
-  ShieldCheck,
-  Smartphone,
   Sparkles,
+  Tag,
+  Timer,
 } from 'lucide-react';
-import type { AppSection } from '../lib/types';
+import type { AppSection, JournalTab } from '../lib/types';
+
+type GuideGroup = 'all' | 'demarrer' | 'parole' | 'vie' | 'ministere' | 'preferences';
 
 interface GuideItem {
   id: string;
-  group: 'sync' | 'sections' | 'settings';
+  group: Exclude<GuideGroup, 'all'>;
   title: string;
   subtitle: string;
   icon: typeof BookOpen;
   targetSection?: AppSection;
+  targetJournalTab?: JournalTab;
   steps: { heading: string; body: string }[];
+  difference?: { label: string; text: string };
   tip?: string;
 }
 
+const QUICK_COMPARISONS: {
+  title: string;
+  leftTitle: string;
+  leftDesc: string;
+  rightTitle: string;
+  rightDesc: string;
+  section: AppSection;
+  journalTab?: JournalTab;
+}[] = [
+  {
+    title: 'Gratitude ou Témoignage ?',
+    leftTitle: 'Gratitude',
+    leftDesc:
+      'Pour noter chaque jour les bienfaits simples du quotidien et cultiver un cœur reconnaissant.',
+    rightTitle: 'Témoignage',
+    rightDesc:
+      'Pour raconter une intervention marquante, une prière exaucée ou une transformation précise, datée et partageable pour édifier.',
+    section: 'journals',
+    journalTab: 'gratitude',
+  },
+  {
+    title: 'Dialogue ou Instructions divines ?',
+    leftTitle: 'Dialogue à deux voies',
+    leftDesc:
+      'Pour échanger librement dans la prière, poser vos questions et noter ce que vous ressentez sur le moment.',
+    rightTitle: 'Instructions divines',
+    rightDesc:
+      'Pour consigner une directive précise reçue (source, versets de confirmation, étapes d’obéissance et suivi d’accomplissement).',
+    section: 'journals',
+    journalTab: 'instructions',
+  },
+  {
+    title: 'Notes de sermon ou Prédication ?',
+    leftTitle: 'Notes de sermon',
+    leftDesc:
+      'Quand vous écoutez un message : prise de notes libre ou structurée, enregistrement audio léger et repères chronologiques.',
+    rightTitle: 'Prédication',
+    rightDesc:
+      'Quand vous préparez et prêchez votre propre message : plan complet, illustrations, applications et Mode Chaire.',
+    section: 'sermonNotes',
+  },
+  {
+    title: 'Objectif, Habitude ou Pomodoro ?',
+    leftTitle: 'Objectif & Plan d’action',
+    leftDesc:
+      'Pour atteindre un but précis avec son « Pourquoi », ses tâches prioritaires ordonnées, ses obstacles prévus, son soutien et ses ressources liées.',
+    rightTitle: 'Habitude & Pomodoro',
+    rightDesc:
+      'L’espace Habitudes sert à cocher vos routines chaque jour (optionnellement liées à un objectif) ; le Pomodoro lance des sessions concentrées avec musique ou ambiance de fond.',
+    section: 'goals',
+  },
+];
+
 const GUIDE_ITEMS: GuideItem[] = [
   {
-    id: 'offline-first',
-    group: 'sync',
-    title: 'Fonctionnement 100 % hors ligne',
-    subtitle: 'Tout fonctionne sans connexion internet',
-    icon: HardDrive,
-    targetSection: 'settings',
+    id: 'accueil-parcours',
+    group: 'demarrer',
+    title: 'Accueil & prise en main quotidienne',
+    subtitle: 'Votre point de départ chaque matin et chaque soir',
+    icon: Home,
+    targetSection: 'dashboard',
     steps: [
       {
-        heading: 'Vos textes et réglages',
-        body: 'Les déclarations, objectifs, prières, gratitudes, dialogues, témoignages, notes de sermon, prédications et catégories personnalisées sont enregistrés immédiatement sur votre appareil.',
+        heading: 'Personnaliser le bloc d’accueil',
+        body: 'Vous pouvez personnaliser le texte et l’image de fond du bloc d’accueil dans Réglages pour créer un espace qui vous ressemble.',
       },
       {
-        heading: 'Vos fichiers volumineux (IndexedDB)',
-        body: 'Les Bibles importées, les livres électroniques (EPUB, PDF, TXT, MD, HTML, FB2), vos enregistrements vocaux, musiques de fond et images compressées restent stockés localement sur votre téléphone ou ordinateur — vous pouvez les consulter même en mode avion.',
-      },
-    ],
-    tip: 'Pensez à exporter régulièrement une archive JSON dans Réglages si vous restez en mode local uniquement.',
-  },
-  {
-    id: 'cloudflare-license',
-    group: 'sync',
-    title: 'Licence AppForge V3 & Essai 7 jours',
-    subtitle: 'Activation par code sans e-mail requis',
-    icon: KeyRound,
-    targetSection: 'settings',
-    steps: [
-      {
-        heading: '1. Vérifier les adresses Cloudflare',
-        body: 'Dans Réglages → Synchronisation → Cloudflare + Licence, vérifiez l’URL de l’API Licence (par défaut votre Worker V3) et l’ID Produit (ex. ECOLE-SAINT-ESPRIT). Cliquez sur « Tester /health & /v1/config » pour confirmer que le serveur répond.',
+        heading: 'Revenir facilement en arrière',
+        body: 'Le bouton Retour (de votre téléphone ou de l’écran) ferme d’abord les fenêtres ouvertes, puis revient à l’écran précédent que vous consultiez.',
       },
       {
-        heading: '2. Essai gratuit 7 jours',
-        body: 'Sans code, cliquez sur « Démarrer l’essai 7 jours ». Un jeton de licence local et un jeton Cloud sont créés automatiquement pour cet appareil.',
-      },
-      {
-        heading: '3. Activer un code payant',
-        body: 'Saisissez votre code AppForge V3 dans le champ prévu (aucun e-mail n’est demandé) puis cliquez sur « Activer le code ». Le plan passe alors en licence active.',
-      },
-      {
-        heading: '4. Utilisation hors ligne & jeton Cloud (6 h)',
-        body: 'La licence reste valide hors ligne pendant toute sa période de grâce. Le jeton d’accès Cloud est renouvelé automatiquement environ toutes les 6 heures lorsque vous êtes en ligne.',
-      },
-      {
-        heading: '5. Vérifier le statut ou changer d’appareil',
-        body: 'Utilisez « Vérifier statut » pour contrôler la date d’expiration et « Retirer » si vous souhaitez détacher la licence de cet appareil.',
-      },
-    ],
-    tip: 'Ne saisissez jamais de clé secrète Cloudflare dans l’application : seul le code de licence public AppForge est nécessaire.',
-  },
-  {
-    id: 'cloudflare-sync',
-    group: 'sync',
-    title: 'Synchronisation Cloudflare (D1 + R2)',
-    subtitle: 'Snapshots automatiques légers & sauvegarde manuelle R2',
-    icon: Cloud,
-    targetSection: 'settings',
-    steps: [
-      {
-        heading: 'Snapshots D1 (données texte, ≤ 450 Ko)',
-        body: '« Envoyer Snapshot » et « Récupérer Snapshot » synchronisent vos textes, compteurs, objectifs, prières, notes, déclarations et métadonnées dans la base D1 Cloudflare. Chaque envoi est limité à 450 Ko pour rester rapide et gratuit.',
-      },
-      {
-        heading: 'Protection contre les conflits (HTTP 409)',
-        body: 'Si une version plus récente existe déjà sur Cloudflare, rien n’est écrasé en silence. Un bandeau apparaît avec deux choix clairs : charger la version Cloud ou écraser avec votre version locale.',
-      },
-      {
-        heading: 'Stockage R2 manuel (fichiers ≤ 10 Mo)',
-        body: 'Vos audios, livres PDF/EPUB et images compressées ne sont jamais envoyés automatiquement vers R2 afin de ne pas saturer votre quota. Dans le bloc « Sauvegarde manuelle R2 », vous pouvez envoyer manuellement un fichier choisi (export JSON, court audio compressé, image ou document ≤ 10 Mo) et retélécharger les fichiers présents.',
-      },
-      {
-        heading: 'Quotas indicatifs AppForge V3',
-        body: 'Essai 7 jours : 20 Mio R2 · Licence payée : 100 Mio R2 · 10 Mio maximum par fichier · 100 fichiers maximum. Cliquez sur « Quota Cloud » pour afficher votre consommation réelle.',
-      },
-    ],
-    tip: 'Astuce : gardez vos gros livres EPUB/PDF et longs enregistrements sur votre appareil (IndexedDB), et utilisez R2 uniquement pour les sauvegardes importantes choisies à la main.',
-  },
-  {
-    id: 'firebase-sync',
-    group: 'sync',
-    title: 'Synchronisation Firebase (Compte Google)',
-    subtitle: 'Sync multi-appareils en temps réel',
-    icon: ShieldCheck,
-    targetSection: 'settings',
-    steps: [
-      {
-        heading: '1. Choisir le mode Firebase',
-        body: 'Dans Réglages → Synchronisation, sélectionnez « Firebase (Google) » puis cliquez sur « Se connecter avec Google ».',
-      },
-      {
-        heading: '2. Ce qui est synchronisé',
-        body: 'Vos objectifs, déclarations (avec champ visualisation), prières, gratitudes, dialogues, témoignages, notes de sermon, plans de prédication et métadonnées de livres/Bibles sont synchronisés sur tous vos appareils connectés au même compte.',
-      },
-      {
-        heading: '3. Ce qui reste strictement local',
-        body: 'Les enregistrements audio, fichiers de Bible, fichiers PDF/EPUB et images compressées de méditation restent dans le stockage local (IndexedDB) de chaque appareil pour respecter la vitesse hors ligne et éviter de dépasser les quotas cloud.',
-      },
-      {
-        heading: '4. Passer de Local à Firebase ou Cloudflare',
-        body: 'Vous pouvez changer de mode à tout moment dans Réglages sans perdre vos données locales. Vos préférences de confidentialité IA s’appliquent dans tous les modes.',
+        heading: 'Votre espace fonctionne aussi hors ligne',
+        body: 'Vos notes, Bibles locales, livres importés, audios et images restent accessibles même sans connexion internet.',
       },
     ],
   },
   {
-    id: 'sec-bible',
-    group: 'sections',
-    title: 'Sainte Bible & Comparaison',
-    subtitle: 'Navigation rapide, versions hors ligne & envoi de versets',
+    id: 'categories-gestion',
+    group: 'demarrer',
+    title: 'Créer, renommer ou supprimer vos catégories',
+    subtitle: 'Adaptez l’organisation à votre propre vocabulaire',
+    icon: Tag,
+    targetSection: 'goals',
+    steps: [
+      {
+        heading: 'Ajouter une catégorie (+)',
+        body: 'Dans Objectifs, Habitudes, Déclarations, Notes de sermon, Prières, Témoignages, Articles chrétiens, Bibliothèque ou Médiathèque, cliquez sur « + » à côté du menu Catégorie pour en créer une nouvelle.',
+      },
+      {
+        heading: 'Renommer ou retirer une catégorie existante',
+        body: 'Sélectionnez la catégorie concernée puis utilisez l’icône crayon pour la renommer (cela s’applique aussi aux catégories par défaut) ou l’icône corbeille pour la retirer de la liste.',
+      },
+      {
+        heading: 'Restaurer les catégories masquées',
+        body: 'Si vous avez retiré une catégorie par défaut, une petite icône de restauration apparaît à côté du champ pour la réafficher en un clic.',
+      },
+    ],
+  },
+  {
+    id: 'bible-references',
+    group: 'parole',
+    title: 'Sainte Bible & références cliquables',
+    subtitle: 'Lire, annoter, illustrer et lier vos notes aux Écritures',
     icon: BookMarked,
     targetSection: 'bible',
     steps: [
       {
-        heading: 'Lire & naviguer jusqu’au verset',
-        body: 'Choisissez la version, le livre, le chapitre et directement le numéro de verset dans la barre de navigation. Les versions importées fonctionnent entièrement hors ligne.',
+        heading: 'Lire, comparer et surligner',
+        body: 'Naviguez par livre, chapitre et verset, comparez vos versions côte à côte, surlignez un ou plusieurs versets, copiez une plage étendue et ajoutez vos propres notes.',
       },
       {
-        heading: 'Importer vos traductions (JSON / SQLite / XML)',
-        body: 'Importez vos propres fichiers bibliques (notamment au format JSON) pour lire et comparer plusieurs traductions côte à côte.',
+        heading: 'Commentaires, dictionnaires & illustrations',
+        body: 'Touchez les liens de commentaires ou de dictionnaires affichés sous les versets pour approfondir. Les illustrations liées aux versets peuvent être affichées ou masquées dans Réglages.',
       },
       {
-        heading: 'Envoyer un verset dans une autre section',
-        body: 'Touchez un verset pour le surligner, l’annoter ou l’envoyer directement vers une Déclaration, une Méditation, un Dialogue à deux voies ou une Prédication.',
+        heading: 'Insérer un verset complet ou juste une référence cliquable',
+        body: 'Dans n’importe quelle note, journal ou prédication, ouvrez le sélecteur de verset puis choisissez « Texte + réf. » (cite tout le verset avec lien) ou « Réf. cliquable » (insère uniquement le lien court).',
+      },
+      {
+        heading: 'Revenir exactement à votre note',
+        body: 'Lorsque vous touchez une référence cliquable dans une note, la Bible s’ouvre sur le passage exact avec un bandeau « Retour à… » en haut pour revenir aussitôt à votre note.',
+      },
+    ],
+    tip: 'Vous pouvez aussi envoyer directement un verset depuis la Bible vers une Déclaration, une Méditation, un Dialogue ou une Prédication.',
+  },
+  {
+    id: 'etudes-bibliques',
+    group: 'parole',
+    title: 'Espace d’Études Bibliques',
+    subtitle: 'Observer, comprendre, appliquer et rassembler vos découvertes',
+    icon: BookOpenCheck,
+    targetSection: 'bibleStudies',
+    steps: [
+      {
+        heading: 'Méthode progressive en 4 étapes',
+        body: 'Créez un carnet d’étude pour un passage précis et avancez pas à pas : Observation, Interprétation, Application personnelle et Prière.',
+      },
+      {
+        heading: 'Rassembler tout ce que vous avez déjà noté',
+        body: 'Depuis l’étude, récupérez facilement vos versets annotés, prières, notes de sermon, instructions divines ou extraits de livres liés au même thème.',
+      },
+      {
+        heading: 'Passer de l’étude à l’enseignement',
+        body: 'Quand votre étude est mûre, transférez-la en un clic vers l’atelier de Prédication.',
       },
     ],
   },
   {
-    id: 'sec-declarations',
-    group: 'sections',
+    id: 'plans-lecture',
+    group: 'parole',
+    title: 'Plans de lecture biblique',
+    subtitle: 'Avancer avec régularité à votre rythme',
+    icon: CalendarDays,
+    targetSection: 'readingPlans',
+    steps: [
+      {
+        heading: 'Choisir ou créer un plan',
+        body: 'Suivez un plan prêt à l’emploi ou créez un programme personnalisé selon la durée et les thèmes que vous souhaitez approfondir.',
+      },
+      {
+        heading: 'Ouvrir les lectures du jour',
+        body: 'Chaque référence s’ouvre directement dans la Bible. Cochez vos jours lus pour voir progresser votre régularité et recevoir un rappel quotidien doux.',
+      },
+    ],
+  },
+  {
+    id: 'objectifs-habitudes-pomodoro',
+    group: 'vie',
+    title: 'Objectifs, Plan d’action & Pomodoro',
+    subtitle: 'Passer d’une vision claire à une exécution quotidienne',
+    icon: Timer,
+    targetSection: 'goals',
+    steps: [
+      {
+        heading: 'Construire un plan d’action détaillé',
+        body: 'Sur chaque objectif, ouvrez le Plan d’action pour clarifier votre « Pourquoi » profond, ordonner vos tâches (Essentiel, Important, Plus tard) avec échéances, anticiper les obstacles avec vos solutions et noter vos soutiens.',
+      },
+      {
+        heading: 'Mettre en avant la prochaine action',
+        body: 'La tâche prioritaire suivante s’affiche en haut de la carte avec un bouton Focus pour lancer immédiatement une session dédiée.',
+      },
+      {
+        heading: 'Pomodoro avec musique ou ambiance de fond',
+        body: 'Dans l’onglet Pomodoro & Ambiance, lancez un minuteur (15/3, 25/5, 50/10 min ou durée libre) accompagné d’une ambiance hors ligne (pluie, forêt, vagues, pad) ou d’un fichier audio de votre appareil, avec réglage du volume.',
+      },
+      {
+        heading: 'Relier un objectif à toutes vos ressources',
+        body: 'Cliquez sur « + Lier une ressource » pour associer prières, déclarations, études bibliques, prédications, notes, articles chrétiens, livres, méditations, instructions, dialogues, témoignages ou plans de lecture.',
+      },
+    ],
+  },
+  {
+    id: 'habitudes-quotidiennes',
+    group: 'vie',
+    title: 'Habitudes quotidiennes',
+    subtitle: 'Un espace dédié pour entretenir vos routines et vos séries',
+    icon: Repeat,
+    targetSection: 'habits',
+    steps: [
+      {
+        heading: 'Suivre vos routines sur 7 jours',
+        body: 'Créez des habitudes avec fréquence et moment de la journée (matin, midi, soir…), puis cochez chaque jour accompli directement dans la grille hebdomadaire pour voir progresser votre série.',
+      },
+      {
+        heading: 'Relier une habitude à un objectif',
+        body: 'Vous pouvez associer une habitude à un objectif précis : la cocher aujourd’hui fait alors avancer automatiquement votre objectif lié.',
+      },
+      {
+        heading: 'Lancer une session concentrée',
+        body: 'Chaque habitude dispose aussi d’un raccourci Focus ouvrant le minuteur Pomodoro avec musique ou ambiance de fond.',
+      },
+    ],
+  },
+  {
+    id: 'declarations-visualisation',
+    group: 'vie',
     title: 'Déclarations & Visualisation',
-    subtitle: 'Proclamation, compteur quotidien, image, voix & playlists',
+    subtitle: 'Proclamer la Parole avec voix, image et régularité',
     icon: Flame,
     targetSection: 'affirmations',
     steps: [
       {
-        heading: 'Créer une déclaration unifiée',
-        body: 'Chaque carte regroupe le titre, la catégorie (modifiable avec « + »), le texte de la déclaration, le champ facultatif de visualisation intérieure, la référence biblique et les liens vers vos objectifs, prières, méditations ou sermons.',
+        heading: 'Construire une déclaration',
+        body: 'Notez votre déclaration fondée sur un verset, ajoutez une phrase de visualisation intérieure, et reliez-la à vos objectifs ou sujets de prière.',
       },
       {
-        heading: 'Compteur quotidien & séries',
-        body: 'Touchez « +1 » à chaque proclamation pour faire progresser l’anneau du jour, le total cumulé et votre série de jours consécutifs.',
+        heading: 'Proclamer avec compteur et série',
+        body: 'Touchez « +1 » à chaque répétition pour suivre votre progression quotidienne et votre constance.',
       },
       {
-        heading: 'Image compressée (import ou visuel local)',
-        body: 'Dans l’éditeur de déclaration, importez une image locale (compressée automatiquement en WebP) ou cliquez sur « Créer un visuel local » pour générer une ambiance apaisante hors ligne. Elle s’affiche en miniature et en fond doux en plein écran dans « Visualiser ».',
-      },
-      {
-        heading: 'Voix personnelle & Playlists',
-        body: 'Enregistrez votre voix avec pause/reprise et réglage du gain micro/lecture en dB. Dans l’onglet « Playlists & audio », créez des listes de lecture en boucle pour vos moments de proclamation.',
+        heading: 'Voix personnelle, image & playlists',
+        body: 'Ajoutez une image inspirante (importée ou générée hors ligne), enregistrez votre propre voix et regroupez vos déclarations en playlists audio.',
       },
     ],
   },
   {
-    id: 'sec-meditation',
-    group: 'sections',
+    id: 'meditation-profonde',
+    group: 'vie',
     title: 'Méditation profonde',
-    subtitle: 'Ambiances sonores, respiration, voix en boucle & image',
+    subtitle: 'Ralentir, respirer et demeurer dans la Parole',
     icon: Sparkles,
     targetSection: 'meditation',
     steps: [
       {
-        heading: 'Minuteur & respiration guidée',
-        body: 'Choisissez la durée (5 à 30 min) et un rythme respiratoire (Carrée 4-4-4-4 ou Apaisement 4-7-8).',
+        heading: 'Respiration guidée & minuteur',
+        body: 'Choisissez la durée (5 à 30 min) et un rythme respiratoire apaisant pour recentrer votre attention.',
       },
       {
-        heading: 'Image représentative de méditation',
-        body: 'Importez une image locale compressée automatiquement ou créez une ambiance contemplative hors ligne (Aube dorée, Lac paisible, Jardin de silence…) pour habiller votre espace de silence.',
-      },
-      {
-        heading: 'Sons d’ambiance & voix en boucle',
-        body: 'Combinez une ambiance intégrée (ou votre propre MP3/M4A/WAV) avec l’enregistrement de votre voix (pause/reprise, gain dB, répétitions 1×/3×/5×/∞ et silence entre boucles).',
-      },
-      {
-        heading: 'Guide IA style Lectio Divina',
-        body: 'Cliquez sur « Guide de méditation IA » pour recevoir une trame douce en 4 temps à partir de votre passage biblique.',
+        heading: 'Ambiance sonore, voix en boucle & visuel',
+        body: 'Associez un son d’ambiance (ou votre musique), votre voix enregistrée en boucle avec pause entre répétitions, et une image contemplative.',
       },
     ],
   },
   {
-    id: 'sec-preaching',
-    group: 'sections',
-    title: 'Prédication & Mode Chaire',
-    subtitle: 'Construction structurée & affichage par étapes',
-    icon: Mic,
-    targetSection: 'preaching',
+    id: 'gratitude-vs-temoignage',
+    group: 'vie',
+    title: 'Journal de Gratitude & Témoignages',
+    subtitle: 'Reconnaître les bienfaits du jour et garder mémoire des exaucements',
+    icon: Feather,
+    targetSection: 'journals',
+    targetJournalTab: 'gratitude',
+    difference: {
+      label: 'En résumé',
+      text: 'Gratitude = reconnaissance quotidienne pour les petites et grandes grâces du jour. Témoignage = récit structuré d’une prière exaucée, d’une délivrance ou d’une transformation marquante, daté et partageable pour encourager.',
+    },
     steps: [
       {
-        heading: 'Préparer le message',
-        body: 'Renseignez le passage biblique, l’idée centrale, l’introduction, le développement, les illustrations, les applications et la conclusion, avec aide IA optionnelle.',
+        heading: 'Gratitude quotidienne',
+        body: 'Écrivez quelques lignes chaque soir : ce pour quoi vous remerciez Dieu, les belles surprises du jour et les leçons apprises.',
       },
       {
-        heading: 'Mode Chaire par étapes',
-        body: 'Lancez le Mode Chaire pour lire votre message en plein écran, section par section (Intro → Points & versets clés → Illustrations → Applications → Conclusion), avec boutons précédent/suivant et taille de texte confortable.',
+        heading: 'Témoignages',
+        body: 'Classez vos témoignages par catégorie, associez un verset cliquable et exportez-les facilement si vous souhaitez les partager. Un sujet de prière exaucé peut devenir un témoignage en un clic.',
       },
     ],
   },
   {
-    id: 'sec-sermon-notes',
-    group: 'sections',
-    title: 'Notes de sermon & audio',
-    subtitle: 'Prise de notes, enregistrement compressé & repères liés',
+    id: 'dialogue-vs-instructions',
+    group: 'vie',
+    title: 'Dialogue à deux voies & Instructions divines',
+    subtitle: 'Écouter, discerner et mettre en pratique avec fidélité',
+    icon: Feather,
+    targetSection: 'journals',
+    targetJournalTab: 'instructions',
+    difference: {
+      label: 'En résumé',
+      text: 'Dialogue = journal intime de conversation et d’écoute dans la prière. Instructions divines = registre structuré des directives précises reçues afin de les vérifier par la Parole, les confirmer et suivre votre obéissance.',
+    },
+    steps: [
+      {
+        heading: 'Dialogue à deux voies',
+        body: 'Notez votre prière d’un côté et ce que vous percevez dans la paix de l’autre, avec appui biblique cliquable.',
+      },
+      {
+        heading: 'Instructions & Directives divines',
+        body: 'Précisez le titre, la source (prière, rêve, parole, prédication…), les confirmations bibliques, l’action concrète attendue et son statut (à discerner, confirmée, en cours, accomplie).',
+      },
+    ],
+  },
+  {
+    id: 'intercession',
+    group: 'ministere',
+    title: 'Prières & Intercession',
+    subtitle: 'Porter les sujets avec persévérance jusqu’à l’exaucement',
+    icon: HandHeart,
+    targetSection: 'prayers',
+    steps: [
+      {
+        heading: 'Organiser vos sujets',
+        body: 'Classez vos requêtes par catégorie et priorité, suivez leur statut (en cours, en attente, exaucé) et reliez-les à vos objectifs spirituels.',
+      },
+      {
+        heading: 'Transformer un exaucement en témoignage',
+        body: 'Quand une prière est exaucée, cliquez sur l’action dédiée pour ouvrir directement un témoignage pré-rempli et garder mémoire de la fidélité de Dieu.',
+      },
+    ],
+  },
+  {
+    id: 'notes-sermon',
+    group: 'ministere',
+    title: 'Notes de sermon & enregistrement audio',
+    subtitle: 'Capter un enseignement entendu et le réutiliser facilement',
     icon: Headphones,
     targetSection: 'sermonNotes',
     steps: [
       {
-        heading: 'Enregistrer un enseignement',
-        body: 'Utilisez le micro intégré avec pause/reprise et réglage du gain dB. Les audios sont compressés et gardés hors ligne dans IndexedDB.',
+        heading: 'Deux modes de prise de notes',
+        body: 'Choisissez le mode Classique (notes libres mises en forme) ou le mode Structuré (introduction, points clés, versets, illustrations et applications).',
       },
       {
-        heading: 'Repères chronologiques',
-        body: 'Ajoutez des repères pendant l’écoute. Si vous supprimez l’audio, les repères associés à cet audio sont nettoyés proprement.',
+        heading: 'Enregistrement audio léger (32 kbps économique)',
+        body: 'Enregistrez un sermon avec un mode économique très léger pour préserver la mémoire de votre téléphone, avec pause/reprise et repères chronologiques.',
       },
       {
-        heading: 'Synthèse IA & mise en forme',
-        body: 'Formatez vos notes en Markdown (gras, titres, citations, surlignage) et générez une synthèse claire en un clic.',
+        heading: 'Transférer vers Prédication en un clic',
+        body: 'Une note structurée peut être transférée directement dans l’atelier de Prédication comme base de votre propre message.',
       },
     ],
   },
   {
-    id: 'sec-journals-goals',
-    group: 'sections',
-    title: 'Journaux & Objectifs spirituels',
-    subtitle: 'Gratitude, Dialogue, Prières, Témoignages & suivi',
-    icon: Feather,
-    targetSection: 'journals',
+    id: 'predication-chaire',
+    group: 'ministere',
+    title: 'Atelier de Prédication & Mode Chaire',
+    subtitle: 'Construire un message clair et le lire confortablement',
+    icon: Mic,
+    targetSection: 'preaching',
     steps: [
       {
-        heading: 'Quatre journaux dédiés',
-        body: 'Gratitude quotidienne, Dialogue à deux voies (avec réflexion IA optionnelle), Sujets de prière (statuts actif / en attente / exaucé) et Témoignages liés aux prières exaucées.',
+        heading: 'Préparer ou importer une note',
+        body: 'Partez de zéro, importez une note de sermon enregistrée ou transférez une étude biblique. Insérez vos versets en texte complet ou en référence cliquable.',
       },
       {
-        heading: 'Objectifs & catégories personnalisées',
-        body: 'Dans Objectifs, Déclarations, Notes de sermon, Prières, Témoignages et Bibliothèque, utilisez le bouton « + » à côté de la liste des catégories pour créer les vôtres.',
+        heading: 'Mode Chaire pour prêcher sereinement',
+        body: 'Affichez votre message en plein écran, étape par étape, avec une taille de texte confortable et une navigation simple précédent / suivant.',
       },
     ],
   },
   {
-    id: 'sec-library',
-    group: 'sections',
-    title: 'Bibliothèque numérique',
-    subtitle: 'Import EPUB, PDF, TXT, MD, HTML, FB2 & analyses',
+    id: 'bibliotheque-mediatheque',
+    group: 'ministere',
+    title: 'Bibliothèque numérique & Médiathèque',
+    subtitle: 'Lire vos livres et écouter vos audios/vidéos au même endroit',
     icon: BookOpen,
     targetSection: 'library',
     steps: [
       {
-        heading: 'Importer vos livres',
-        body: 'Ajoutez des fichiers EPUB, PDF, TXT, Markdown, HTML ou FB2. Les livres sont stockés localement pour une lecture hors ligne confortable.',
+        heading: 'Coffret bibliothèque & suivi de lecture',
+        body: 'Importez vos livres (EPUB, PDF, TXT, Markdown…), organisez-les par thème et suivez votre statut : à lire, en cours ou lu.',
       },
       {
-        heading: 'Lecture, annotations & analyses',
-        body: 'Ajustez le papier (Albâtre, Sépia, Nuit), la police et la taille. Ajoutez signets, surlignages, notes et analyses par chapitre.',
+        heading: 'Lecture confortable et audio',
+        body: 'Naviguez page par page horizontalement, accédez à la table des matières, choisissez le thème de page, annotez et utilisez la lecture audio.',
+      },
+      {
+        heading: 'Médiathèque personnelle',
+        body: 'Centralisez vos audios et vidéos d’enseignements ou de louange dans la section Médiathèque pour les retrouver et les classer facilement.',
       },
     ],
   },
   {
-    id: 'sec-assistant',
-    group: 'sections',
-    title: 'Assistant IA & confidentialité',
-    subtitle: 'Vos journaux restent privés par défaut',
+    id: 'articles-chretiens',
+    group: 'ministere',
+    title: 'Articles chrétiens & posts sauvegardés',
+    subtitle: 'Garder et relire les enseignements trouvés en ligne ou sur les réseaux',
+    icon: Newspaper,
+    targetSection: 'articles',
+    steps: [
+      {
+        heading: 'Enregistrer depuis les réseaux ou le web',
+        body: 'Conservez des articles, publications ou citations vus sur Facebook, YouTube, Instagram, WhatsApp, un blog ou une newsletter, avec le lien source et le nom de l’auteur.',
+      },
+      {
+        heading: 'Classer, filtrer et marquer comme lu',
+        body: 'Triez vos sauvegardes par catégorie, source, favoris ou statut de lecture (à lire, en cours, lu) pour ne rien perdre de ce qui vous édifie.',
+      },
+      {
+        heading: 'Relier aux versets et à vos objectifs',
+        body: 'Insérez des références bibliques cliquables dans le résumé ou les notes personnelles de chaque article, puis liez-le si besoin à un objectif.',
+      },
+    ],
+  },
+  {
+    id: 'assistant-confidentialite',
+    group: 'ministere',
+    title: 'Assistant d’étude & confidentialité',
+    subtitle: 'Une aide à la compréhension respectueuse de vos carnets',
     icon: MessageSquare,
     targetSection: 'assistant',
     steps: [
       {
-        heading: 'Partage explicite des sources',
-        body: 'Par défaut, l’assistant IA n’a pas accès à vos journaux personnels. Activez uniquement les sources souhaitées dans Réglages → Confidentialité & accès de l’IA.',
+        heading: 'Vos journaux restent privés par défaut',
+        body: 'L’assistant n’accède jamais à vos notes personnelles sans votre accord. Dans Réglages, choisissez exactement les sources que vous acceptez de partager.',
       },
       {
-        heading: 'Génération visuelle sans clé payante',
-        body: 'La création d’images d’ambiance pour Méditation et Visualisation fonctionne 100 % hors ligne et gratuitement sur votre appareil, en complément de l’import d’images compressées.',
+        heading: 'Copier et insérer dans vos sections',
+        body: 'Les réponses peuvent être copiées ou envoyées directement vers vos études, notes, prédications ou journaux.',
+      },
+      {
+        heading: 'Si l’assistant est momentanément indisponible',
+        body: 'Vérifiez votre connexion internet ou réessayez un peu plus tard : toutes vos Bibles locales, notes, études, audios et livres restent pleinement utilisables hors ligne.',
       },
     ],
   },
   {
-    id: 'sec-themes-pwa',
-    group: 'settings',
-    title: 'Thèmes, typographie & installation mobile',
-    subtitle: 'Personnalisation visuelle, PWA & APK Android',
+    id: 'themes-sauvegarde',
+    group: 'preferences',
+    title: 'Confort visuel, langue & sauvegarde personnelle',
+    subtitle: 'Thèmes, typographie, installation mobile et export',
     icon: Palette,
     targetSection: 'settings',
     steps: [
       {
-        heading: '5 thèmes visuels & typographie globale',
-        body: 'Choisissez votre thème (Albâtre, Ivoire, Sauge, Nuit, Obsidienne) et personnalisez la police, la taille, l’interligne, la largeur et l’alignement des notes et analyses.',
+        heading: 'Thèmes, typographie & langue',
+        body: 'Personnalisez l’ambiance visuelle (clair, ivoire, sauge, nuit…), la police et la taille de lecture, ainsi que la langue de l’interface.',
       },
       {
-        heading: 'Installer en PWA ou générer l’APK',
-        body: 'Installez l’application sur l’écran d’accueil depuis le bouton « Installer » (Chrome / Safari) pour un accès rapide hors ligne. Pour Android natif, le workflow GitHub Actions génère un APK signé avec vos secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS et KEY_PASSWORD.',
+        heading: 'Installer sur l’écran d’accueil',
+        body: 'Utilisez le bouton « Installer » depuis votre navigateur pour ouvrir l’application comme une app mobile classique.',
       },
       {
-        heading: 'Sauvegardes portables',
-        body: 'Dans Réglages → Sauvegarde & export, téléchargez à tout moment vos données en JSON (réimport / archivage) ou en Markdown lisible.',
+        heading: 'Garder une copie de vos notes',
+        body: 'Dans Réglages → Sauvegarde & export, téléchargez régulièrement une copie de vos écrits pour les conserver en toute sécurité ou les transférer vers un autre appareil.',
+      },
+      {
+        heading: 'Statistiques d’utilisation de l’assistant',
+        body: 'Dans Réglages, suivez le nombre de demandes effectuées (jour, mois et total), le volume estimé et le détail par espace, avec un bouton pour réinitialiser le compteur.',
       },
     ],
   },
 ];
 
 interface GuideViewProps {
-  onNavigate?: (section: AppSection) => void;
+  onNavigate?: (section: AppSection, journalTab?: JournalTab) => void;
 }
 
 export function GuideView({ onNavigate }: GuideViewProps) {
   const [query, setQuery] = useState('');
-  const [activeGroup, setActiveGroup] = useState<'all' | 'sync' | 'sections' | 'settings'>('all');
+  const [activeGroup, setActiveGroup] = useState<GuideGroup>('all');
   const [openIds, setOpenIds] = useState<Record<string, boolean>>({
-    'cloudflare-license': true,
-    'cloudflare-sync': true,
-    'firebase-sync': true,
+    'gratitude-vs-temoignage': true,
+    'dialogue-vs-instructions': true,
+    'bible-references': true,
+    'objectifs-habitudes-pomodoro': true,
   });
 
   const filtered = useMemo(() => {
@@ -351,6 +515,7 @@ export function GuideView({ onNavigate }: GuideViewProps) {
         item.title,
         item.subtitle,
         item.tip || '',
+        item.difference?.text || '',
         ...item.steps.flatMap((s) => [s.heading, s.body]),
       ]
         .join(' ')
@@ -369,46 +534,63 @@ export function GuideView({ onNavigate }: GuideViewProps) {
     <div className="mx-auto w-full max-w-4xl space-y-6 pb-10">
       <div className="space-y-2">
         <p className="text-xs font-medium uppercase tracking-[0.14em] text-[var(--app-gold)]">
-          Aide & prise en main
+          Aide & repères pratiques
         </p>
         <h1 className="font-serif text-3xl font-medium tracking-tight text-[var(--app-ink)] sm:text-4xl">
           Guide d’utilisation
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-[var(--app-ink-muted)]">
-          Retrouvez le mode d’emploi de chaque espace, avec un guide détaillé pour la licence AppForge V3, la synchronisation Cloudflare (D1 + R2) et Firebase.
+          Découvrez le rôle de chaque espace, la différence entre les carnets et comment relier vos lectures, prières, objectifs et prédications au quotidien.
         </p>
       </div>
 
-      {/* Quick overview strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="app-surface rounded-xl p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--app-ink)]">
-            <HardDrive className="h-4 w-4 text-[var(--app-accent)]" />
-            Mode Local
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-ink-muted)]">
-            Gratuit, 100 % hors ligne. Textes + Bibles + livres + audios + images restent sur votre appareil.
-          </p>
+      {/* Quick comparisons: clear user guidance */}
+      <section className="space-y-3">
+        <h2 className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-ink-muted)]">
+          <Link2 className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+          Repères rapides : quelle section choisir ?
+        </h2>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          {QUICK_COMPARISONS.map((card) => (
+            <div
+              key={card.title}
+              className="app-surface flex flex-col justify-between gap-3 rounded-2xl p-4"
+            >
+              <div className="space-y-2">
+                <h3 className="font-serif text-lg font-medium text-[var(--app-ink)]">
+                  {card.title}
+                </h3>
+                <div className="space-y-1.5 text-xs leading-relaxed">
+                  <p className="text-[var(--app-ink)]">
+                    <span className="font-semibold text-[var(--app-accent)]">
+                      {card.leftTitle} :
+                    </span>{' '}
+                    <span className="text-[var(--app-ink-muted)]">{card.leftDesc}</span>
+                  </p>
+                  <p className="text-[var(--app-ink)]">
+                    <span className="font-semibold text-[var(--app-gold)]">
+                      {card.rightTitle} :
+                    </span>{' '}
+                    <span className="text-[var(--app-ink-muted)]">{card.rightDesc}</span>
+                  </p>
+                </div>
+              </div>
+              {onNavigate && (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(card.section, card.journalTab)}
+                    className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-[var(--app-accent)] hover:underline"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    Ouvrir cet espace
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-        <div className="app-surface rounded-xl p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--app-ink)]">
-            <Cloud className="h-4 w-4 text-[var(--app-gold)]" />
-            Cloudflare (V3)
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-ink-muted)]">
-            Licence / essai 7j. Textes D1 (≤ 450 Ko) + envoi manuel R2 (≤ 10 Mo/fichier, 20/100 Mio).
-          </p>
-        </div>
-        <div className="app-surface rounded-xl p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[var(--app-ink)]">
-            <Smartphone className="h-4 w-4 text-[var(--app-accent)]" />
-            Firebase (Google)
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[var(--app-ink-muted)]">
-            Sync automatique multi-appareils des textes. Les gros médias restent en local (IndexedDB).
-          </p>
-        </div>
-      </div>
+      </section>
 
       {/* Search & Group Filter */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -418,7 +600,7 @@ export function GuideView({ onNavigate }: GuideViewProps) {
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Rechercher : R2, licence, essai 7 jours, Firebase, visuel, chaire…"
+            placeholder="Rechercher : témoignage, gratitude, pomodoro, référence, sermon…"
             className="min-h-[42px] w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-surface)] pr-4 pl-10 text-sm text-[var(--app-ink)]"
           />
         </div>
@@ -426,9 +608,11 @@ export function GuideView({ onNavigate }: GuideViewProps) {
           {(
             [
               ['all', 'Tout'],
-              ['sync', 'Licence & Sync'],
-              ['sections', 'Sections'],
-              ['settings', 'Réglages & APK'],
+              ['demarrer', 'Démarrer'],
+              ['parole', 'Parole'],
+              ['vie', 'Vie & Journaux'],
+              ['ministere', 'Ministère'],
+              ['preferences', 'Préférences'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -492,6 +676,15 @@ export function GuideView({ onNavigate }: GuideViewProps) {
 
                 {expanded && (
                   <div className="space-y-4 border-t border-[var(--app-border)] px-5 py-4">
+                    {item.difference && (
+                      <div className="rounded-xl border border-[var(--app-accent)]/25 bg-[var(--app-accent-soft)]/55 px-3.5 py-2.5 text-xs leading-relaxed text-[var(--app-ink)]">
+                        <span className="mr-1.5 font-semibold text-[var(--app-accent)]">
+                          {item.difference.label} :
+                        </span>
+                        {item.difference.text}
+                      </div>
+                    )}
+
                     <div className="space-y-3">
                       {item.steps.map((step) => (
                         <div key={step.heading} className="space-y-1">
@@ -508,7 +701,7 @@ export function GuideView({ onNavigate }: GuideViewProps) {
                     {item.tip && (
                       <div className="rounded-xl border border-[var(--app-gold)]/25 bg-[var(--app-bg)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--app-ink-muted)]">
                         <span className="mr-1.5 font-semibold text-[var(--app-gold)]">
-                          Conseil :
+                          Astuce :
                         </span>
                         {item.tip}
                       </div>
@@ -518,7 +711,7 @@ export function GuideView({ onNavigate }: GuideViewProps) {
                       <div className="pt-1">
                         <button
                           type="button"
-                          onClick={() => onNavigate(item.targetSection!)}
+                          onClick={() => onNavigate(item.targetSection!, item.targetJournalTab)}
                           className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
                         >
                           <Compass className="h-3.5 w-3.5" />

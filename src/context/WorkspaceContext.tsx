@@ -75,6 +75,7 @@ import type {
   BookAnnotation,
   BookMetadata,
   CloudflareLicenseState,
+  DivineInstruction,
   GoalCategory,
   GratitudeEntry,
   MeditationSession,
@@ -190,6 +191,7 @@ interface WorkspaceContextValue {
   goals: SpiritualGoal[];
   gratitude: GratitudeEntry[];
   dialogues: TwoWayDialogue[];
+  divineInstructions: DivineInstruction[];
   prayers: PrayerRequest[];
   testimonies: Testimony[];
   books: BookMetadata[];
@@ -211,6 +213,9 @@ interface WorkspaceContextValue {
   saveDialogue: (data: Omit<TwoWayDialogue, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<string>;
   updateDialogueAiReflection: (dialogueId: string, aiReflection: string) => Promise<void>;
   removeDialogue: (dialogueId: string) => Promise<void>;
+
+  saveDivineInstruction: (data: Omit<DivineInstruction, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<string>;
+  removeDivineInstruction: (instructionId: string) => Promise<void>;
 
   savePrayer: (data: Omit<PrayerRequest, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<string>;
   markPrayerAnswered: (prayerId: string, testimonyId?: string) => Promise<void>;
@@ -332,6 +337,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [goals, setGoals] = useState<SpiritualGoal[]>(() => sortByDateDesc(initialSnap.goals));
   const [gratitude, setGratitude] = useState<GratitudeEntry[]>(() => sortByDateDesc(initialSnap.gratitude));
   const [dialogues, setDialogues] = useState<TwoWayDialogue[]>(() => sortByDateDesc(initialSnap.dialogues));
+  const [divineInstructions, setDivineInstructions] = useState<DivineInstruction[]>(() =>
+    sortByDateDesc(initialSnap.divineInstructions || [])
+  );
   const [prayers, setPrayers] = useState<PrayerRequest[]>(() => sortByDateDesc(initialSnap.prayers));
   const [testimonies, setTestimonies] = useState<Testimony[]>(() => sortByDateDesc(initialSnap.testimonies));
   const [books, setBooks] = useState<BookMetadata[]>(() => sortByDateDesc(initialSnap.books));
@@ -391,6 +399,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => { saveLocalCollection('goals', goals); }, [goals]);
   useEffect(() => { saveLocalCollection('gratitude', gratitude); }, [gratitude]);
   useEffect(() => { saveLocalCollection('dialogues', dialogues); }, [dialogues]);
+  useEffect(() => { saveLocalCollection('divineInstructions', divineInstructions); }, [divineInstructions]);
   useEffect(() => { saveLocalCollection('prayers', prayers); }, [prayers]);
   useEffect(() => { saveLocalCollection('testimonies', testimonies); }, [testimonies]);
   useEffect(() => { saveLocalCollection('books', books); }, [books]);
@@ -500,6 +509,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           aiAccessPrayers: false,
           aiAccessTestimonies: false,
           aiAccessBooks: false,
+          aiAccessDivineInstructions: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -522,11 +532,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       };
 
       const [
-        gList, grList, dList, pList, tList, bList, cList, biList, bnList, sList, snList, mList, aList,
+        gList, grList, dList, diList, pList, tList, bList, cList, biList, bnList, sList, snList, mList, aList,
       ] = await Promise.all([
         fetchCol<SpiritualGoal>('goals'),
         fetchCol<GratitudeEntry>('gratitude'),
         fetchCol<TwoWayDialogue>('dialogues'),
+        fetchCol<DivineInstruction>('divineInstructions'),
         fetchCol<PrayerRequest>('prayers'),
         fetchCol<Testimony>('testimonies'),
         fetchCol<BookMetadata>('books'),
@@ -551,6 +562,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setGoals((prev) => sortByDateDesc(mergeById(prev, gList)));
       setGratitude((prev) => sortByDateDesc(mergeById(prev, grList)));
       setDialogues((prev) => sortByDateDesc(mergeById(prev, dList)));
+      setDivineInstructions((prev) => sortByDateDesc(mergeById(prev, diList)));
       setPrayers((prev) => sortByDateDesc(mergeById(prev, pList)));
       setTestimonies((prev) => sortByDateDesc(mergeById(prev, tList)));
       setBooks((prev) => sortByDateDesc(mergeById(prev, bList)));
@@ -587,6 +599,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (Array.isArray(snap.goals)) setGoals(sortByDateDesc(snap.goals));
     if (Array.isArray(snap.gratitude)) setGratitude(sortByDateDesc(snap.gratitude));
     if (Array.isArray(snap.dialogues)) setDialogues(sortByDateDesc(snap.dialogues));
+    if (Array.isArray(snap.divineInstructions)) setDivineInstructions(sortByDateDesc(snap.divineInstructions));
     if (Array.isArray(snap.prayers)) setPrayers(sortByDateDesc(snap.prayers));
     if (Array.isArray(snap.testimonies)) setTestimonies(sortByDateDesc(snap.testimonies));
     if (Array.isArray(snap.books)) setBooks(sortByDateDesc(snap.books));
@@ -630,6 +643,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     goals,
     gratitude,
     dialogues,
+    divineInstructions,
     prayers,
     testimonies,
     books,
@@ -641,7 +655,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     meditations,
     affirmations,
   }), [
-    profile, goals, gratitude, dialogues, prayers, testimonies,
+    profile, goals, gratitude, dialogues, divineInstructions, prayers, testimonies,
     books, conversations, bibles, bibleNotes, sermons, sermonNotes, meditations, affirmations,
   ]);
 
@@ -851,6 +865,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         aiAccessPrayers: typeof patch.aiAccessPrayers === 'boolean' ? patch.aiAccessPrayers : undefined,
         aiAccessTestimonies: typeof patch.aiAccessTestimonies === 'boolean' ? patch.aiAccessTestimonies : undefined,
         aiAccessBooks: typeof patch.aiAccessBooks === 'boolean' ? patch.aiAccessBooks : undefined,
+        aiAccessDivineInstructions:
+          typeof patch.aiAccessDivineInstructions === 'boolean' ? patch.aiAccessDivineInstructions : undefined,
       });
 
       if (Object.keys(sanitizedPatch).length === 0) return;
@@ -883,6 +899,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             aiAccessPrayers: false,
             aiAccessTestimonies: false,
             aiAccessBooks: false,
+            aiAccessDivineInstructions: false,
             ...sanitizedPatch,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1098,6 +1115,59 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       await safeCloudOp('removeDialogue', async () => {
         if (!user) return;
         await deleteDoc(doc(db, `users/${user.uid}/dialogues/${dialogueId}`));
+      });
+    },
+    [safeCloudOp, user]
+  );
+
+  // --- DIVINE INSTRUCTIONS ---
+  const saveDivineInstruction = useCallback(
+    async (data: Omit<DivineInstruction, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
+      const id = existingId || generateDocId('dir');
+      const nowIso = new Date().toISOString();
+      const safeTitle = (data.title || '').trim().slice(0, 160) || 'Instruction divine';
+      const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(data.date || '') ? data.date : todayIso();
+      const entry: DivineInstruction = {
+        ...data,
+        title: safeTitle,
+        date: safeDate,
+        id,
+        ownerId,
+        updatedAt: nowIso,
+      };
+      if (existingId) {
+        setDivineInstructions((prev) => sortByDateDesc(prev.map((d) => (d.id === id ? { ...d, ...entry } : d))));
+      } else {
+        setDivineInstructions((prev) => sortByDateDesc([{ ...entry, createdAt: nowIso }, ...prev]));
+      }
+      await safeCloudOp('divineInstruction', async () => {
+        if (!user) return;
+        const path = `users/${user.uid}/divineInstructions/${id}`;
+        const payload = cleanPayload({
+          title: safeTitle,
+          date: safeDate,
+          source: data.source || 'prayer',
+          status: data.status || 'discern',
+          instruction: (data.instruction || '').trim().slice(0, 6000) || safeTitle,
+          scriptureRef: (data.scriptureRef || '').slice(0, 160),
+          confirmation: (data.confirmation || '').slice(0, 3000),
+          obedienceSteps: (data.obedienceSteps || '').slice(0, 3000),
+          updatedAt: serverTimestamp(),
+        });
+        if (existingId) await updateDoc(doc(db, path), payload);
+        else await setDoc(doc(db, path), { ...payload, ownerId: user.uid, createdAt: serverTimestamp() });
+      });
+      return id;
+    },
+    [ownerId, safeCloudOp, user]
+  );
+
+  const removeDivineInstruction = useCallback(
+    async (instructionId: string) => {
+      setDivineInstructions((prev) => prev.filter((d) => d.id !== instructionId));
+      await safeCloudOp('removeDivineInstruction', async () => {
+        if (!user) return;
+        await deleteDoc(doc(db, `users/${user.uid}/divineInstructions/${instructionId}`));
       });
     },
     [safeCloudOp, user]
@@ -1887,6 +1957,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           notes: (data.notes || '').slice(0, 16000),
           personalWord: (data.personalWord || '').slice(0, 6000),
           aiSummary: (data.aiSummary || '').slice(0, 6000),
+          noteType: data.noteType === 'structured' ? 'structured' : 'classic',
+          centralIdea: (data.centralIdea || '').slice(0, 1000),
+          introduction: (data.introduction || '').slice(0, 6000),
+          structuredPoints: (data.structuredPoints || '').slice(0, 16000),
+          illustrations: (data.illustrations || '').slice(0, 6000),
+          applications: (data.applications || '').slice(0, 6000),
+          conclusion: (data.conclusion || '').slice(0, 4000),
           hasAudio: Boolean(data.hasAudio),
           audioDurationSec: safeDur,
           audioSizeBytes: safeSize,
@@ -2239,11 +2316,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       );
     }
 
+    if (profile?.aiAccessDivineInstructions && divineInstructions.length > 0) {
+      sharedSources.push('Instructions & Directives divines');
+      blocks.push(
+        `Instructions & Directives divines reçues :\n` +
+          divineInstructions
+            .slice(0, 6)
+            .map((d) => `- ${d.title} (${d.date}, ${d.status})${d.scriptureRef ? ` [${d.scriptureRef}]` : ''} : ${d.instruction.slice(0, 280)}`)
+            .join('\n')
+      );
+    }
+
     return {
       contextText: blocks.join('\n\n').slice(0, 20000),
       sharedSources,
     };
-  }, [profile, goals, gratitude, dialogues, prayers, testimonies, books]);
+  }, [profile, goals, gratitude, dialogues, divineInstructions, prayers, testimonies, books]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -2289,6 +2377,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       goals,
       gratitude,
       dialogues,
+      divineInstructions,
       prayers,
       testimonies,
       books,
@@ -2307,6 +2396,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       saveDialogue,
       updateDialogueAiReflection,
       removeDialogue,
+      saveDivineInstruction,
+      removeDivineInstruction,
       savePrayer,
       markPrayerAnswered,
       removePrayer,
@@ -2361,10 +2452,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearCfLicense, pushToCloudflare, pullFromCloudflare,
       resolveCfConflictUseRemote, resolveCfConflictForceLocal, dismissCfConflict,
       updateProfileSettings, signIn, signOut, refreshAll, toast, showToast,
-      goals, gratitude, dialogues, prayers, testimonies, books, conversations, bibles,
+      goals, gratitude, dialogues, divineInstructions, prayers, testimonies, books, conversations, bibles,
       bibleNotes, sermons, sermonNotes, meditations, affirmations,
       saveGoal, updateGoalProgress, removeGoal, saveGratitude, removeGratitude,
-      saveDialogue, updateDialogueAiReflection, removeDialogue, savePrayer,
+      saveDialogue, updateDialogueAiReflection, removeDialogue, saveDivineInstruction, removeDivineInstruction, savePrayer,
       markPrayerAnswered, removePrayer, saveTestimony, removeTestimony,
       createBookMeta, updateBookProgress, updateBookDetails, toggleBookFavorite, removeBook,
       loadBookAnnotations, addBookAnnotation, removeBookAnnotation,

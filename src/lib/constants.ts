@@ -1,5 +1,7 @@
 import type {
   BookAnalysisKind,
+  DivineInstructionSource,
+  DivineInstructionStatus,
   GoalCategory,
   GoalStatus,
   PrayerPriority,
@@ -50,6 +52,22 @@ export const PRAYER_CATEGORIES = [
   'Reconnaissance',
   'Autre',
 ];
+
+export const DIVINE_INSTRUCTION_SOURCES: Record<DivineInstructionSource, string> = {
+  prayer: 'Prière & écoute',
+  word: 'Parole & Écritures',
+  dream_vision: 'Songe / Vision / Conviction',
+  counsel: 'Conseil spirituel',
+  circumstance: 'Circonstance / Porte ouverte',
+  other: 'Autre source',
+};
+
+export const DIVINE_INSTRUCTION_STATUS_LABELS: Record<DivineInstructionStatus, string> = {
+  discern: 'En discernement',
+  applying: 'En application',
+  fulfilled: 'Accomplie',
+  archived: 'Archivée',
+};
 
 export const TESTIMONY_CATEGORIES = [
   'Prière exaucée',

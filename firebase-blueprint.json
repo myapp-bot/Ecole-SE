@@ -24,6 +24,7 @@
         "aiAccessPrayers": { "type": "boolean" },
         "aiAccessTestimonies": { "type": "boolean" },
         "aiAccessBooks": { "type": "boolean" },
+        "aiAccessDivineInstructions": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -89,6 +90,25 @@
       },
       "required": ["ownerId", "title", "date", "prayerPart", "createdAt", "updatedAt"]
     },
+    "DivineInstruction": {
+      "title": "Divine Instruction",
+      "description": "Personal record of received divine instructions, directives, confirmations, and obedience steps.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "date": { "type": "string", "maxLength": 10 },
+        "source": { "type": "string", "enum": ["prayer", "word", "dream_vision", "counsel", "circumstance", "other"] },
+        "status": { "type": "string", "enum": ["discern", "applying", "fulfilled", "archived"] },
+        "instruction": { "type": "string", "minLength": 1, "maxLength": 6000 },
+        "scriptureRef": { "type": "string", "maxLength": 160 },
+        "confirmation": { "type": "string", "maxLength": 3000 },
+        "obedienceSteps": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "date", "source", "status", "instruction", "createdAt", "updatedAt"]
+    },
     "PrayerRequest": {
       "title": "Prayer Request",
       "description": "Personal prayer request with priority, category, reminder, and answer tracking.",
@@ -103,6 +123,7 @@
         "reminderDate": { "type": "string", "maxLength": 10 },
         "answeredDate": { "type": "string", "maxLength": 10 },
         "testimonyId": { "type": "string", "maxLength": 128 },
+        "linkedGoalId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -269,6 +290,7 @@
         "conclusion": { "type": "string", "maxLength": 4000 },
         "pulpitNotes": { "type": "string", "maxLength": 4000 },
         "aiSuggestions": { "type": "string", "maxLength": 8000 },
+        "structuredPoints": { "type": "string", "maxLength": 16000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -289,7 +311,15 @@
         "scriptureRef": { "type": "string", "maxLength": 200 },
         "tags": { "type": "string", "maxLength": 240 },
         "notes": { "type": "string", "maxLength": 16000 },
+        "personalWord": { "type": "string", "maxLength": 6000 },
         "aiSummary": { "type": "string", "maxLength": 6000 },
+        "noteType": { "type": "string", "enum": ["classic", "structured"] },
+        "centralIdea": { "type": "string", "maxLength": 1000 },
+        "introduction": { "type": "string", "maxLength": 6000 },
+        "structuredPoints": { "type": "string", "maxLength": 16000 },
+        "illustrations": { "type": "string", "maxLength": 6000 },
+        "applications": { "type": "string", "maxLength": 6000 },
+        "conclusion": { "type": "string", "maxLength": 4000 },
         "hasAudio": { "type": "boolean" },
         "audioDurationSec": { "type": "number" },
         "audioSizeBytes": { "type": "number" },
@@ -411,6 +441,10 @@
     "/users/{userId}/dialogues/{dialogueId}": {
       "schema": { "$ref": "#/entities/TwoWayDialogue" },
       "description": "Two-way journaling reflections owned by userId."
+    },
+    "/users/{userId}/divineInstructions/{instructionId}": {
+      "schema": { "$ref": "#/entities/DivineInstruction" },
+      "description": "Personal divine instructions and obedience steps owned by userId."
     },
     "/users/{userId}/prayers/{prayerId}": {
       "schema": { "$ref": "#/entities/PrayerRequest" },
