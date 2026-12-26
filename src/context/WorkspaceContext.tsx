@@ -1028,9 +1028,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           targetValue: Math.max(1, Math.min(10000, Number(data.targetValue) || 1)),
           currentValue: Math.max(0, Math.min(10000, Number(data.currentValue) || 0)),
           unit: (data.unit || '').slice(0, 40),
+          startDate: (data.startDate || '').slice(0, 10),
           deadline: (data.deadline || '').slice(0, 10),
           reminderTime: (data.reminderTime || '').slice(0, 5),
           status: data.status,
+          googleCalendarEnabled:
+            typeof data.googleCalendarEnabled === 'boolean' ? data.googleCalendarEnabled : undefined,
+          googleCalendarEventId:
+            typeof data.googleCalendarEventId === 'string' && data.googleCalendarEventId.trim()
+              ? data.googleCalendarEventId.trim().slice(0, 200)
+              : undefined,
           updatedAt: serverTimestamp(),
         });
         if (existingId) await updateDoc(doc(db, path), payload);

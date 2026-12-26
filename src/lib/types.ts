@@ -145,9 +145,12 @@ export interface SpiritualGoal {
   targetValue: number;
   currentValue: number;
   unit?: string;
+  startDate?: string;
   deadline?: string;
   reminderTime?: string;
   status: GoalStatus;
+  googleCalendarEnabled?: boolean;
+  googleCalendarEventId?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

@@ -3,7 +3,10 @@ import {
   Bell,
   BookOpen,
   CalendarDays,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Cloud,
   Eye,
@@ -14,6 +17,7 @@ import {
   MessageSquareText,
   PenLine,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Trophy,
@@ -35,6 +39,7 @@ import {
 import {
   buildCustomReadingPlan,
   computeReadingStreak,
+  getBookMaxChapter,
   getPresetReadingPlans,
   loadReadingPlanProgress,
   saveReadingPlanProgress,
@@ -88,8 +93,11 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
   const [showAiWizard, setShowAiWizard] = useState(false);
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [customName, setCustomName] = useState('');
-  const [customBook, setCustomBook] = useState(500); // Jean
+  const [customBooks, setCustomBooks] = useState<number[]>([500]); // Jean
+  const [customBookSearch, setCustomBookSearch] = useState('');
   const [customDays, setCustomDays] = useState(21);
+  const [planViewFilter, setPlanViewFilter] = useState<'all' | 'active'>('all');
+  const [otherPlansCollapsed, setOtherPlansCollapsed] = useState(false);
   const [viewFilter, setViewFilter] = useState<'all' | 'todo' | 'done'>('all');
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [notifPerm, setNotifPerm] = useState<string>(() =>
@@ -188,10 +196,40 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
     return s;
   }, [allPlans, progress.completedDaysByPlan]);
 
-  const displayedPlans = useMemo(
-    () => (hideCompleted ? allPlans.filter((p) => !completedPlanIds.has(p.id)) : allPlans),
-    [allPlans, hideCompleted, completedPlanIds]
+  const displayedPlans = useMemo(() => {
+    const base = hideCompleted ? allPlans.filter((p) => !completedPlanIds.has(p.id)) : allPlans;
+    if (planViewFilter === 'active') {
+      const onlyActive = base.filter((p) => p.id === progress.activePlanId);
+      return onlyActive.length > 0 ? onlyActive : allPlans.filter((p) => p.id === progress.activePlanId);
+    }
+    return base;
+  }, [allPlans, hideCompleted, completedPlanIds, planViewFilter, progress.activePlanId]);
+
+  const otherPlansCount = useMemo(
+    () => displayedPlans.filter((p) => p.id !== progress.activePlanId).length,
+    [displayedPlans, progress.activePlanId]
   );
+
+  const filteredCustomBooks = useMemo(() => {
+    const q = customBookSearch.trim().toLowerCase();
+    if (!q) return CANONICAL_BOOKS;
+    return CANONICAL_BOOKS.filter((b) => b.longName.toLowerCase().includes(q));
+  }, [customBookSearch]);
+
+  const selectedCustomChaptersTotal = useMemo(
+    () => customBooks.reduce((sum, bn) => sum + getBookMaxChapter(bn), 0),
+    [customBooks]
+  );
+
+  const toggleCustomBook = (bookNumber: number) => {
+    setCustomBooks((prev) => {
+      if (prev.includes(bookNumber)) {
+        if (prev.length === 1) return prev;
+        return prev.filter((id) => id !== bookNumber);
+      }
+      return [...prev, bookNumber].sort((a, b) => a - b);
+    });
+  };
 
   const toggleHideCompleted = () => {
     setHideCompleted((prev) => {
@@ -412,7 +450,8 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
 
   const handleCreateCustom = (e: React.FormEvent) => {
     e.preventDefault();
-    const newPlan = buildCustomReadingPlan(customName, customBook, customDays);
+    if (customBooks.length === 0) return;
+    const newPlan = buildCustomReadingPlan(customName, customBooks, customDays);
     const next: ReadingPlanProgress = {
       ...progress,
       activePlanId: newPlan.id,
@@ -424,6 +463,7 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
       void pushReadingPlanState(user.uid, newPlan, true, [], next.checkDates);
     }
     setCustomName('');
+    setCustomBookSearch('');
     setShowCustomModal(false);
   };
 
@@ -627,26 +667,74 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
         </div>
       )}
 
-      {/* Plan Selector Header + Hide Completed Toggle */}
+      {/* Plan Selector Header + Active Filter + Collapse Other Plans + Hide Completed */}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[var(--app-ink-muted)]">
             Mes parcours ({displayedPlans.length}/{allPlans.length})
           </p>
-          <button
-            type="button"
-            onClick={toggleHideCompleted}
-            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition ${
-              hideCompleted
-                ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
-                : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
-            }`}
-          >
-            {hideCompleted ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-            {hideCompleted
-              ? `Voir terminés (${completedPlanIds.size})`
-              : `Masquer terminés${completedPlanIds.size > 0 ? ` (${completedPlanIds.size})` : ''}`}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlanViewFilter('all');
+                  setOtherPlansCollapsed(false);
+                }}
+                className={`cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition ${
+                  planViewFilter === 'all'
+                    ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                    : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                }`}
+              >
+                Tous
+              </button>
+              <button
+                type="button"
+                onClick={() => setPlanViewFilter('active')}
+                className={`cursor-pointer rounded-full px-2.5 py-0.5 font-medium transition ${
+                  planViewFilter === 'active'
+                    ? 'bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                    : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+                }`}
+              >
+                Plan actif
+              </button>
+            </div>
+            {planViewFilter === 'all' && otherPlansCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setOtherPlansCollapsed((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+              >
+                {otherPlansCollapsed ? (
+                  <>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    Voir autres ({otherPlansCount})
+                  </>
+                ) : (
+                  <>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                    Réduire autres
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={toggleHideCompleted}
+              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+                hideCompleted
+                  ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
+                  : 'border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
+              }`}
+            >
+              {hideCompleted ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              {hideCompleted
+                ? `Voir terminés (${completedPlanIds.size})`
+                : `Masquer terminés${completedPlanIds.size > 0 ? ` (${completedPlanIds.size})` : ''}`}
+            </button>
+          </div>
         </div>
 
         {displayedPlans.length === 0 ? (
@@ -655,7 +743,10 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {displayedPlans.map((p) => {
+            {(otherPlansCollapsed && planViewFilter === 'all'
+              ? displayedPlans.filter((p) => p.id === activePlan.id)
+              : displayedPlans
+            ).map((p) => {
               const isSelected = p.id === activePlan.id;
               const done = (progress.completedDaysByPlan[p.id] || []).length;
               const pPct = Math.round((done / Math.max(1, p.durationDays)) * 100);
@@ -666,14 +757,21 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
                   onClick={() => selectPlan(p.id)}
                   className={`min-w-0 cursor-pointer rounded-xl border p-3.5 transition ${
                     isSelected
-                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)]'
+                      ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] ring-1 ring-[var(--app-accent)]/30'
                       : 'border-[var(--app-border)] bg-[var(--app-surface)] hover:border-[var(--app-border-strong)]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">
-                      {p.name}
-                    </p>
+                    <div className="min-w-0">
+                      {isSelected && (
+                        <span className="mb-1 inline-block rounded-full bg-[var(--app-accent)] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--app-accent-fg)]">
+                          Actif
+                        </span>
+                      )}
+                      <p className="truncate font-serif text-base font-semibold text-[var(--app-ink)]">
+                        {p.name}
+                      </p>
+                    </div>
                     {p.isCustom && (
                       <button
                         type="button"
@@ -851,80 +949,159 @@ export function ReadingPlansView({ onOpenPassage }: ReadingPlansViewProps) {
         })}
       </div>
 
-      {/* Custom Plan Modal */}
+      {/* Custom Plan Modal (Multi-Book Selector) */}
       {showCustomModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4"
           onClick={() => setShowCustomModal(false)}
         >
           <form
             onSubmit={handleCreateCustom}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 shadow-2xl"
+            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] shadow-2xl"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-serif text-2xl font-semibold text-[var(--app-ink)]">
-                Créer un plan personnalisé
-              </h3>
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--app-border)] px-5 py-4">
+              <div>
+                <h3 className="font-serif text-2xl font-semibold text-[var(--app-ink)]">
+                  Créer un plan personnalisé
+                </h3>
+                <p className="text-[11px] text-[var(--app-ink-muted)]">
+                  Choisissez un ou plusieurs livres bibliques à inclure.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setShowCustomModal(false)}
-                className="cursor-pointer text-[var(--app-ink-muted)]"
+                className="cursor-pointer rounded-lg p-1 text-[var(--app-ink-muted)] hover:bg-[var(--app-bg)]"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <label className="block text-xs">
-              <span className="text-[var(--app-ink-muted)]">Nom du plan</span>
-              <input
-                type="text"
-                value={customName}
-                onChange={(e) => setCustomName(e.target.value)}
-                placeholder="Ex: Méditer l’Évangile de Jean"
-                className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-ink)]"
-              />
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-xs">
-                <span className="text-[var(--app-ink-muted)]">Livre biblique</span>
-                <select
-                  value={customBook}
-                  onChange={(e) => setCustomBook(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-2 text-xs text-[var(--app-ink)]"
-                >
-                  {CANONICAL_BOOKS.map((b) => (
-                    <option key={b.bookNumber} value={b.bookNumber}>
-                      {b.longName}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-xs">
-                <span className="text-[var(--app-ink-muted)]">Durée (jours)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={150}
-                  value={customDays}
-                  onChange={(e) => setCustomDays(Math.max(1, Number(e.target.value) || 7))}
-                  className="mt-1 w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm tabular-nums text-[var(--app-ink)]"
-                />
-              </label>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <div className="space-y-4">
+                <label className="block text-xs">
+                  <span className="text-[var(--app-ink-muted)]">Nom du plan</span>
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    placeholder="Ex: Évangiles en 30 jours"
+                    className="mt-1 min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm text-[var(--app-ink)]"
+                  />
+                </label>
+
+                <label className="block text-xs">
+                  <span className="text-[var(--app-ink-muted)]">
+                    Durée (jours) — {selectedCustomChaptersTotal} chapitres sélectionnés (≈{' '}
+                    {Math.max(1, Math.ceil(selectedCustomChaptersTotal / Math.max(1, customDays)))}{' '}
+                    chap./jour)
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={366}
+                    value={customDays}
+                    onChange={(e) => setCustomDays(Math.max(1, Math.min(366, Number(e.target.value) || 7)))}
+                    className="mt-1 min-h-[40px] w-full min-w-0 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 py-2 text-sm tabular-nums text-[var(--app-ink)]"
+                  />
+                </label>
+
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--app-ink)]">
+                      Livres inclus ({customBooks.length})
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setCustomBooks([470, 480, 490, 500])}
+                        className="cursor-pointer rounded-full border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                      >
+                        Évangiles
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomBooks(CANONICAL_BOOKS.filter((b) => b.bookNumber < 470).map((b) => b.bookNumber))}
+                        className="cursor-pointer rounded-full border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                      >
+                        Ancien Test.
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomBooks(CANONICAL_BOOKS.filter((b) => b.bookNumber >= 470).map((b) => b.bookNumber))}
+                        className="cursor-pointer rounded-full border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                      >
+                        Nouveau Test.
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCustomBooks([500])}
+                        className="cursor-pointer rounded-full border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[10px] font-medium text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
+                      >
+                        Réinit.
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--app-ink-muted)]" />
+                    <input
+                      type="text"
+                      value={customBookSearch}
+                      onChange={(e) => setCustomBookSearch(e.target.value)}
+                      placeholder="Rechercher un livre…"
+                      className="w-full rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] py-1.5 pl-8 pr-3 text-xs text-[var(--app-ink)]"
+                    />
+                  </div>
+
+                  <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-2 sm:grid-cols-3">
+                    {filteredCustomBooks.map((b) => {
+                      const checked = customBooks.includes(b.bookNumber);
+                      const chCount = getBookMaxChapter(b.bookNumber);
+                      return (
+                        <button
+                          key={b.bookNumber}
+                          type="button"
+                          onClick={() => toggleCustomBook(b.bookNumber)}
+                          className={`flex min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                            checked
+                              ? 'border-[var(--app-accent)] bg-[var(--app-accent-soft)] font-semibold text-[var(--app-accent)]'
+                              : 'border-transparent bg-[var(--app-surface)] text-[var(--app-ink)] hover:border-[var(--app-border)]'
+                          }`}
+                        >
+                          <span className="truncate">{b.longName}</span>
+                          <span className="flex shrink-0 items-center gap-1 text-[10px] text-[var(--app-ink-muted)]">
+                            {chCount}
+                            {checked && <Check className="h-3 w-3 text-[var(--app-accent)]" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowCustomModal(false)}
-                className="cursor-pointer rounded-lg border border-[var(--app-border)] px-4 py-2 text-xs font-medium"
-              >
-                Annuler
-              </button>
-              <button
-                type="submit"
-                className="app-accent-btn cursor-pointer rounded-lg px-4 py-2 text-xs font-medium"
-              >
-                Créer le plan
-              </button>
+
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--app-border)] px-5 py-3">
+              <span className="text-[11px] text-[var(--app-ink-muted)]">
+                {customBooks.length} livre{customBooks.length > 1 ? 's' : ''} · {selectedCustomChaptersTotal} chap.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCustomModal(false)}
+                  className="cursor-pointer rounded-lg border border-[var(--app-border)] px-4 py-2 text-xs font-medium"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="app-accent-btn cursor-pointer rounded-lg px-4 py-2 text-xs font-medium"
+                >
+                  Créer le plan
+                </button>
+              </div>
             </div>
           </form>
         </div>

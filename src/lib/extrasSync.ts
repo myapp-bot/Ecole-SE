@@ -92,8 +92,17 @@ function clampObjectKeys<T>(obj: Record<string, T> | undefined, maxKeys: number)
 }
 
 function sanitizeHabitForCloud(uid: string, h: HabitItem) {
-  const freq: HabitFrequency =
-    h.frequency === 'weekdays' || h.frequency === 'weekly' ? h.frequency : 'daily';
+  const validFreqs: HabitFrequency[] = [
+    'daily',
+    'weekdays',
+    'weekly',
+    'specific_days',
+    'monthly',
+    'periodic',
+    'annual',
+    'once',
+  ];
+  const freq: HabitFrequency = validFreqs.includes(h.frequency) ? h.frequency : 'daily';
   const tod: HabitTimeOfDay =
     h.timeOfDay === 'morning' ||
     h.timeOfDay === 'afternoon' ||
@@ -107,14 +116,57 @@ function sanitizeHabitForCloud(uid: string, h: HabitItem) {
         .sort()
         .slice(-730)
     : [];
+  const specificDays = Array.isArray(h.specificDays)
+    ? Array.from(new Set(h.specificDays.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))).sort()
+    : undefined;
+  const tags = Array.isArray(h.tags)
+    ? h.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).map((t) => t.trim().slice(0, 40)).slice(0, 16)
+    : undefined;
 
   return cleanPayload({
     ownerId: uid,
     title: clampStr(h.title, 160).trim() || 'Habitude',
     icon: clampOptStr(h.icon, 40),
     category: clampStr(h.category, 80).trim() || 'Prière',
+    scheduleMode: h.scheduleMode === 'once' || h.scheduleMode === 'recurring' ? h.scheduleMode : undefined,
     frequency: freq,
+    specificDays: specificDays && specificDays.length > 0 ? specificDays : undefined,
+    monthDay:
+      typeof h.monthDay === 'number' && Number.isFinite(h.monthDay)
+        ? Math.max(1, Math.min(31, Math.round(h.monthDay)))
+        : undefined,
+    intervalDays:
+      typeof h.intervalDays === 'number' && Number.isFinite(h.intervalDays)
+        ? Math.max(2, Math.min(365, Math.round(h.intervalDays)))
+        : undefined,
+    annualDate:
+      typeof h.annualDate === 'string' && /^\d{2}-\d{2}$/.test(h.annualDate)
+        ? h.annualDate
+        : undefined,
+    onceDate:
+      typeof h.onceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.onceDate)
+        ? h.onceDate
+        : undefined,
+    startDate:
+      typeof h.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.startDate)
+        ? h.startDate
+        : undefined,
     timeOfDay: tod,
+    scheduledTime:
+      typeof h.scheduledTime === 'string' && /^\d{2}:\d{2}$/.test(h.scheduledTime)
+        ? h.scheduledTime
+        : undefined,
+    durationMinutes:
+      typeof h.durationMinutes === 'number' && Number.isFinite(h.durationMinutes)
+        ? Math.max(1, Math.min(480, Math.round(h.durationMinutes)))
+        : undefined,
+    tags: tags && tags.length > 0 ? tags : undefined,
+    hasImage: typeof h.hasImage === 'boolean' ? h.hasImage : undefined,
+    priority:
+      h.priority === 'low' || h.priority === 'normal' || h.priority === 'high'
+        ? h.priority
+        : undefined,
+    color: clampOptStr(h.color, 20),
     targetValue:
       typeof h.targetValue === 'number' && Number.isFinite(h.targetValue)
         ? Math.max(0, Math.min(100000, h.targetValue))
@@ -125,6 +177,10 @@ function sanitizeHabitForCloud(uid: string, h: HabitItem) {
       typeof h.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(h.reminderTime)
         ? h.reminderTime
         : undefined,
+    reminderEnabled: typeof h.reminderEnabled === 'boolean' ? h.reminderEnabled : undefined,
+    googleCalendarEnabled:
+      typeof h.googleCalendarEnabled === 'boolean' ? h.googleCalendarEnabled : undefined,
+    googleCalendarEventId: clampOptStr(h.googleCalendarEventId, 200),
     notes: clampOptStr(h.notes, 2000),
     checkedDates,
   });
@@ -245,12 +301,36 @@ export async function pullExtrasFromCloud(
         title: String(data.title || 'Habitude'),
         icon: typeof data.icon === 'string' ? data.icon : undefined,
         category: String(data.category || 'Prière'),
+        scheduleMode:
+          data.scheduleMode === 'once' || data.scheduleMode === 'recurring'
+            ? data.scheduleMode
+            : undefined,
         frequency: (data.frequency as HabitFrequency) || 'daily',
+        specificDays: Array.isArray(data.specificDays) ? data.specificDays.map(Number) : undefined,
+        monthDay: typeof data.monthDay === 'number' ? data.monthDay : undefined,
+        intervalDays: typeof data.intervalDays === 'number' ? data.intervalDays : undefined,
+        annualDate: typeof data.annualDate === 'string' ? data.annualDate : undefined,
+        onceDate: typeof data.onceDate === 'string' ? data.onceDate : undefined,
+        startDate: typeof data.startDate === 'string' ? data.startDate : undefined,
         timeOfDay: (data.timeOfDay as HabitTimeOfDay) || 'anytime',
+        scheduledTime: typeof data.scheduledTime === 'string' ? data.scheduledTime : undefined,
+        durationMinutes: typeof data.durationMinutes === 'number' ? data.durationMinutes : undefined,
+        tags: Array.isArray(data.tags) ? data.tags.map(String) : undefined,
+        hasImage: typeof data.hasImage === 'boolean' ? data.hasImage : undefined,
+        priority:
+          data.priority === 'low' || data.priority === 'normal' || data.priority === 'high'
+            ? data.priority
+            : undefined,
+        color: typeof data.color === 'string' ? data.color : undefined,
         targetValue: typeof data.targetValue === 'number' ? data.targetValue : undefined,
         unit: typeof data.unit === 'string' ? data.unit : undefined,
         linkedGoalId: typeof data.linkedGoalId === 'string' ? data.linkedGoalId : undefined,
         reminderTime: typeof data.reminderTime === 'string' ? data.reminderTime : undefined,
+        reminderEnabled: typeof data.reminderEnabled === 'boolean' ? data.reminderEnabled : undefined,
+        googleCalendarEnabled:
+          typeof data.googleCalendarEnabled === 'boolean' ? data.googleCalendarEnabled : undefined,
+        googleCalendarEventId:
+          typeof data.googleCalendarEventId === 'string' ? data.googleCalendarEventId : undefined,
         notes: typeof data.notes === 'string' ? data.notes : undefined,
         checkedDates: Array.isArray(data.checkedDates) ? data.checkedDates.map(String) : [],
         createdAt: isoFromTimestamp(data.createdAt, nowIso),

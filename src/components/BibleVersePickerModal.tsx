@@ -47,6 +47,13 @@ export function BibleVersePickerModal({
       return 'full';
     }
   });
+  const [includeVersion, setIncludeVersion] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('ese_verse_include_version_v1') !== '0';
+    } catch {
+      return true;
+    }
+  });
 
   const handleSetInsertMode = (mode: 'full' | 'ref_only') => {
     setInsertMode(mode);
@@ -55,6 +62,18 @@ export function BibleVersePickerModal({
     } catch {
       // ignore storage errors
     }
+  };
+
+  const handleToggleIncludeVersion = () => {
+    setIncludeVersion((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ese_verse_include_version_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
   };
 
   // Pick default bible when opened
@@ -200,7 +219,8 @@ export function BibleVersePickerModal({
     const s = Math.min(verseStart, verseEnd ?? verseStart);
     const e = Math.max(verseStart, verseEnd ?? verseStart);
     const picked = chapterVerses.filter((v) => v.verse >= s && v.verse <= e);
-    const reference = formatVerseRangeRef(activeBook.longName, chapter, s, e);
+    const baseRef = formatVerseRangeRef(activeBook.longName, chapter, s, e);
+    const reference = includeVersion && loadedData.name ? `${baseRef} (${loadedData.name})` : baseRef;
     const text =
       insertMode === 'ref_only'
         ? ''
@@ -208,7 +228,7 @@ export function BibleVersePickerModal({
     onSelect({
       reference,
       text,
-      versionName: loadedData.name,
+      versionName: includeVersion ? loadedData.name : undefined,
       insertMode,
       bookNumber: activeBook.bookNumber,
       chapter,
@@ -225,10 +245,13 @@ export function BibleVersePickerModal({
     verse: number;
     text: string;
   }) => {
+    const baseRef = formatVerseRangeRef(hit.bookName, hit.chapter, hit.verse, hit.verse);
+    const vName = loadedData?.name;
+    const reference = includeVersion && vName ? `${baseRef} (${vName})` : baseRef;
     onSelect({
-      reference: formatVerseRangeRef(hit.bookName, hit.chapter, hit.verse, hit.verse),
+      reference,
       text: insertMode === 'ref_only' ? '' : hit.text,
-      versionName: loadedData?.name,
+      versionName: includeVersion ? vName : undefined,
       insertMode,
       bookNumber: hit.bookNumber,
       chapter: hit.chapter,
@@ -311,10 +334,21 @@ export function BibleVersePickerModal({
               ))}
             </select>
 
-            <div className="flex w-full items-center justify-between gap-2 border-t border-[var(--app-border)]/70 pt-2">
-              <span className="text-[11px] font-medium text-[var(--app-ink-muted)]">
-                Mode d’insertion :
-              </span>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-[var(--app-border)]/70 pt-2">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-medium text-[var(--app-ink-muted)]">
+                  Insertion :
+                </span>
+                <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--app-ink)]">
+                  <input
+                    type="checkbox"
+                    checked={includeVersion}
+                    onChange={handleToggleIncludeVersion}
+                    className="accent-[var(--app-accent)]"
+                  />
+                  <span>Avec version</span>
+                </label>
+              </div>
               <div className="inline-flex rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-0.5 text-[11px]">
                 <button
                   type="button"

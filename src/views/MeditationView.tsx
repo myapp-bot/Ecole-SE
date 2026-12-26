@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Loader2,
+  Maximize2,
   Mic,
   Music,
   Pause,
@@ -20,7 +21,9 @@ import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { TypographyPopoverButton } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
 import { VisualImageControl } from '../components/VisualImageControl';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useBackOverlay } from '../lib/backNavigation';
 import {
@@ -110,6 +113,7 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptySession);
+  const [printOpen, setPrintOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
@@ -727,6 +731,15 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
                     <BookOpen className="h-3.5 w-3.5" />
                     Verset
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrintOpen(true)}
+                    title="Plein écran / PDF / Image"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-1.5 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                    <span className="hidden sm:inline">PDF</span>
+                  </button>
                 </div>
                 <textarea
                   rows={3}
@@ -1186,6 +1199,24 @@ export function MeditationView({ pendingVerse, onConsumePendingVerse }: Meditati
             title: prev.title.trim() ? prev.title : `Méditation · ${h.reference}`,
           }))
         }
+      />
+
+      <NoteFullscreenPrintModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        doc={{
+          title: draft.title || draft.scriptureRef || 'Méditation',
+          subtitle: `Méditation · ${draft.durationMin || 15} min`,
+          categoryLabel: 'Méditation',
+          metadata: draft.scriptureRef ? [{ label: 'Référence', value: draft.scriptureRef }] : undefined,
+          sections: [
+            ...(draft.scriptureText
+              ? [{ heading: 'Passage biblique', content: draft.scriptureText, isQuote: true }]
+              : []),
+            ...(draft.intention ? [{ heading: 'Intention / Réflexion', content: draft.intention }] : []),
+            ...(draft.aiGuide ? [{ heading: 'Guide de méditation', content: draft.aiGuide }] : []),
+          ],
+        }}
       />
     </div>
   );

@@ -88,8 +88,9 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'title', 'category', 'targetValue', 'currentValue', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'title', 'category', 'description',
-          'targetValue', 'currentValue', 'unit', 'deadline',
-          'reminderTime', 'status', 'createdAt', 'updatedAt'
+          'targetValue', 'currentValue', 'unit', 'startDate', 'deadline',
+          'reminderTime', 'googleCalendarEnabled', 'googleCalendarEventId',
+          'status', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
@@ -99,8 +100,11 @@ service cloud.firestore {
         && (data.targetValue is int || data.targetValue is float) && data.targetValue >= 1 && data.targetValue <= 10000
         && (data.currentValue is int || data.currentValue is float) && data.currentValue >= 0 && data.currentValue <= 10000
         && optStr(data, 'unit', 40)
+        && optStr(data, 'startDate', 10)
         && optStr(data, 'deadline', 10)
         && optStr(data, 'reminderTime', 5)
+        && optBool(data, 'googleCalendarEnabled')
+        && optStr(data, 'googleCalendarEventId', 200)
         && data.status in ['active', 'completed', 'paused']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -513,7 +517,7 @@ service cloud.firestore {
         ))
         && (!('days' in data) || (
           data.days is list
-          && data.days.size() <= 31
+          && data.days.size() <= 366
           && (data.days.size() == 0 || data.days[0] is map)
         ))
         && data.createdAt is timestamp
@@ -549,21 +553,50 @@ service cloud.firestore {
     function isValidHabit(data, userId) {
       return data.keys().hasAll(['ownerId', 'title', 'category', 'frequency', 'timeOfDay', 'checkedDates', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
-          'ownerId', 'title', 'icon', 'category', 'frequency', 'timeOfDay',
-          'targetValue', 'unit', 'linkedGoalId', 'reminderTime', 'notes',
-          'checkedDates', 'createdAt', 'updatedAt'
+          'ownerId', 'title', 'icon', 'category',
+          'scheduleMode', 'frequency', 'specificDays', 'monthDay', 'intervalDays',
+          'annualDate', 'onceDate', 'startDate',
+          'timeOfDay', 'scheduledTime', 'durationMinutes', 'tags', 'hasImage',
+          'priority', 'color',
+          'targetValue', 'unit', 'linkedGoalId', 'reminderTime', 'reminderEnabled',
+          'googleCalendarEnabled', 'googleCalendarEventId',
+          'notes', 'checkedDates', 'createdAt', 'updatedAt'
         ])
         && data.ownerId == request.auth.uid
         && data.ownerId == userId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && optStr(data, 'icon', 40)
         && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
-        && data.frequency in ['daily', 'weekdays', 'weekly']
+        && (!('scheduleMode' in data) || data.scheduleMode in ['once', 'recurring'])
+        && data.frequency in ['once', 'daily', 'weekdays', 'weekly', 'specific_days', 'monthly', 'periodic', 'annual']
+        && (!('specificDays' in data) || (
+          data.specificDays is list
+          && data.specificDays.size() <= 7
+          && (data.specificDays.size() == 0 || ((data.specificDays[0] is int || data.specificDays[0] is float) && data.specificDays[0] >= 0 && data.specificDays[0] <= 6))
+        ))
+        && optNum(data, 'monthDay', 1, 31)
+        && optNum(data, 'intervalDays', 2, 365)
+        && optStr(data, 'annualDate', 5)
+        && optStr(data, 'onceDate', 10)
+        && optStr(data, 'startDate', 10)
         && data.timeOfDay in ['morning', 'afternoon', 'evening', 'anytime']
+        && optStr(data, 'scheduledTime', 5)
+        && optNum(data, 'durationMinutes', 1, 480)
+        && (!('tags' in data) || (
+          data.tags is list
+          && data.tags.size() <= 16
+          && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 40))
+        ))
+        && optBool(data, 'hasImage')
+        && (!('priority' in data) || data.priority in ['low', 'normal', 'high'])
+        && optStr(data, 'color', 20)
         && optNum(data, 'targetValue', 0, 100000)
         && optStr(data, 'unit', 40)
         && optStr(data, 'linkedGoalId', 128)
         && optStr(data, 'reminderTime', 5)
+        && optBool(data, 'reminderEnabled')
+        && optBool(data, 'googleCalendarEnabled')
+        && optStr(data, 'googleCalendarEventId', 200)
         && optStr(data, 'notes', 2000)
         && data.checkedDates is list
         && data.checkedDates.size() <= 730

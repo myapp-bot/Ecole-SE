@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpen, CheckCircle2, Compass, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, CheckCircle2, Compass, Maximize2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   DIVINE_INSTRUCTION_SOURCES,
   DIVINE_INSTRUCTION_STATUS_LABELS,
@@ -14,6 +14,8 @@ import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
 import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../../lib/handoff';
 import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../../components/NoteFullscreenPrintModal';
+import type { ExportableNoteDocument } from '../../lib/noteExport';
 import type {
   DivineInstruction,
   DivineInstructionSource,
@@ -61,6 +63,7 @@ export function InstructionsTab({ pendingVerse, onConsumePendingVerse }: Instruc
   const [statusFilter, setStatusFilter] = useState<'all' | DivineInstructionStatus>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | DivineInstructionSource>('all');
   const [showForm, setShowForm] = useState(false);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
   const [editing, setEditing] = useState<DivineInstruction | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -572,6 +575,34 @@ export function InstructionsTab({ pendingVerse, onConsumePendingVerse }: Instruc
                     )}
                     <button
                       type="button"
+                      onClick={() =>
+                        setPrintDoc({
+                          title: item.title,
+                          subtitle: 'Instruction divine',
+                          categoryLabel: 'Instruction',
+                          dateLabel: formatFrenchDate(item.date),
+                          metadata: item.scriptureRef
+                            ? [{ label: 'Référence', value: item.scriptureRef }]
+                            : undefined,
+                          sections: [
+                            { heading: 'Instruction reçue', content: item.instruction },
+                            ...(item.confirmation
+                              ? [{ heading: 'Confirmations', content: item.confirmation }]
+                              : []),
+                            ...(item.obedienceSteps
+                              ? [{ heading: 'Pas d’obéissance', content: item.obedienceSteps }]
+                              : []),
+                          ],
+                        })
+                      }
+                      aria-label="Plein écran / PDF / Image"
+                      title="Plein écran / PDF / Image"
+                      className="cursor-pointer p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A]"
+                    >
+                      <Maximize2 className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEdit(item)}
                       aria-label={mg ? 'Hanova' : 'Modifier'}
                       className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
@@ -643,6 +674,11 @@ export function InstructionsTab({ pendingVerse, onConsumePendingVerse }: Instruc
             prev.trim() ? `${prev.trim()}\n\n${snippet}` : `${snippet}\n\n`
           );
         }}
+      />
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
       />
     </div>
   );

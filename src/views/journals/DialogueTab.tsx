@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpen, Loader2, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react';
+import { BookOpen, Loader2, Maximize2, Pencil, Plus, Trash2, Wand2, X } from 'lucide-react';
 import { formatFrenchDate, todayIso } from '../../lib/constants';
 import { apiUrl } from '../../lib/api';
 import { useWorkspace } from '../../context/WorkspaceContext';
@@ -9,6 +9,8 @@ import { BibleVersePickerModal } from '../../components/BibleVersePickerModal';
 import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../../lib/handoff';
 import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../../components/NoteFullscreenPrintModal';
+import type { ExportableNoteDocument } from '../../lib/noteExport';
 import type { TwoWayDialogue, VerseHandoff } from '../../lib/types';
 
 interface DialogueTabProps {
@@ -23,6 +25,7 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<TwoWayDialogue | null>(null);
   const [saving, setSaving] = useState(false);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
   const [aiBusyId, setAiBusyId] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -463,6 +466,41 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
                   </button>
                   <button
                     type="button"
+                    onClick={() =>
+                      setPrintDoc({
+                        title: d.title || `Dialogue · ${formatFrenchDate(d.date)}`,
+                        subtitle: 'Dialogue avec Dieu',
+                        categoryLabel: 'Dialogue',
+                        dateLabel: formatFrenchDate(d.date),
+                        metadata: d.scriptureRef ? [{ label: 'Référence', value: d.scriptureRef }] : undefined,
+                        sections: [
+                          { heading: '01. Ma prière et mes réflexions', content: d.prayerPart },
+                          ...(d.worries ? [{ heading: 'Fardeaux déposés', content: d.worries }] : []),
+                          ...(d.impressions
+                            ? [{ heading: '02. Ce que j’ai reçu', content: d.impressions }]
+                            : []),
+                          ...(d.understanding
+                            ? [{ heading: 'Compréhension', content: d.understanding }]
+                            : []),
+                          ...(d.principles ? [{ heading: 'Principes', content: d.principles }] : []),
+                          ...(d.actions ? [{ heading: 'Actions à poser', content: d.actions }] : []),
+                          ...(d.deeperQuestions
+                            ? [{ heading: 'Questions à approfondir', content: d.deeperQuestions }]
+                            : []),
+                          ...(d.aiReflection
+                            ? [{ heading: 'Synthèse', content: d.aiReflection }]
+                            : []),
+                        ],
+                      })
+                    }
+                    aria-label="Plein écran / PDF / Image"
+                    title="Plein écran / PDF / Image"
+                    className="p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A] cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openEdit(d)}
                     aria-label="Modifier"
                     className="p-1.5 text-[#57534E] dark:text-[#A6A29A] cursor-pointer"
@@ -564,6 +602,11 @@ export function DialogueTab({ pendingVerse, onConsumePendingVerse }: DialogueTab
             prev ? `${prev}\n\n${snippet}` : `${snippet}\n\n`
           );
         }}
+      />
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
       />
     </div>
   );

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { BookOpen, Copy, Download, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, Copy, Download, Maximize2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { formatFrenchDate, TESTIMONY_CATEGORIES, todayIso } from '../../lib/constants';
 import { exportTestimonyMarkdown } from '../../lib/exportData';
 import { useWorkspace } from '../../context/WorkspaceContext';
@@ -8,7 +8,9 @@ import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../../lib/handof
 import { CategorySelect } from '../../components/CategorySelect';
 import { FormattedNoteToolbar } from '../../components/FormattedNoteToolbar';
 import { MarkdownText } from '../../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../../components/NoteFullscreenPrintModal';
 import { useSectionCategories } from '../../lib/customCategories';
+import type { ExportableNoteDocument } from '../../lib/noteExport';
 import type { PrayerRequest, Testimony } from '../../lib/types';
 
 interface TestimoniesTabProps {
@@ -32,6 +34,7 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
 
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
   const [editing, setEditing] = useState<Testimony | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -383,6 +386,26 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
+                    onClick={() =>
+                      setPrintDoc({
+                        title: t.title,
+                        subtitle: `Témoignage · ${t.category}`,
+                        categoryLabel: 'Témoignage',
+                        dateLabel: formatFrenchDate(t.date),
+                        metadata: t.scriptureRef
+                          ? [{ label: 'Référence', value: t.scriptureRef }]
+                          : undefined,
+                        sections: [{ heading: 'Récit du témoignage', content: t.content }],
+                      })
+                    }
+                    aria-label="Plein écran / PDF / Image"
+                    title="Plein écran / PDF / Image"
+                    className="p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A] cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => openEdit(t)}
                     aria-label="Modifier"
                     className="p-1.5 text-[#57534E] dark:text-[#A6A29A] cursor-pointer"
@@ -417,6 +440,11 @@ export function TestimoniesTab({ linkedPrayer, onClearLinkedPrayer }: Testimonie
             prev ? `${prev}\n\n${snippet}` : `${snippet}\n\n`
           );
         }}
+      />
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
       />
     </div>
   );

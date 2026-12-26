@@ -23,6 +23,7 @@ import {
   Italic,
   Link2,
   Loader2,
+  Maximize2,
   Mic,
   Minus,
   Plus,
@@ -45,10 +46,12 @@ import { BibleAudioBar } from '../components/BibleAudioBar';
 import { BibleStudySheet } from '../components/BibleStudySheet';
 import { MySwordModulesPanel } from '../components/MySwordModulesPanel';
 import { MySwordNavModal } from '../components/MySwordNavModal';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
 import { StrongDetailModal } from '../components/StrongDetailModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { dispatchContentHandoff } from '../lib/handoff';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import {
   findOfflineThemeCrossRefs,
   findOfflineVerseCrossRefs,
@@ -453,6 +456,7 @@ export function BibleView({
   const [noteColor, setNoteColor] = useState<HighlightColor>('amber');
   const [noteTags, setNoteTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState('');
+  const [printNoteDoc, setPrintNoteDoc] = useState<ExportableNoteDocument | null>(null);
 
   // Multi-verse selection, vertical action menu & local verse formatting
   const [rangeMode, setRangeMode] = useState(false);
@@ -2057,7 +2061,18 @@ export function BibleView({
                   </span>
                 )}
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex flex-wrap shrink-0 items-center gap-1">
+                {selectionHighlightAnnotations.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRemoveHighlight()}
+                    title="Enlever la surbrillance"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border border-rose-400/45 bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>Enlever surbrillance</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={openExtendedRangeModal}
@@ -2997,14 +3012,43 @@ export function BibleView({
                                 </span>
                               </span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => removeBibleNote(n.id)}
-                              className="cursor-pointer text-[var(--app-ink-muted)] hover:text-rose-600"
-                              aria-label="Supprimer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrintNoteDoc({
+                                    title: n.refLabel,
+                                    subtitle: `Note biblique · ${n.bibleName}`,
+                                    categoryLabel: 'Note Bible',
+                                    metadata: [
+                                      { label: 'Référence', value: `${n.refLabel} (${n.bibleName})` },
+                                      ...(n.tags && n.tags.length > 0
+                                        ? [{ label: 'Mots-clés', value: n.tags.join(', ') }]
+                                        : []),
+                                    ],
+                                    sections: [
+                                      ...(n.textSnapshot
+                                        ? [{ heading: 'Verset', content: `« ${n.textSnapshot} »`, isQuote: true }]
+                                        : []),
+                                      ...(n.note ? [{ heading: 'Note personnelle', content: n.note }] : []),
+                                    ],
+                                  })
+                                }
+                                className="cursor-pointer rounded p-0.5 text-[var(--app-ink-muted)] hover:bg-[var(--app-bg)] hover:text-[var(--app-accent)]"
+                                aria-label="Plein écran et impression"
+                                title="Plein écran / PDF / Image"
+                              >
+                                <Maximize2 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeBibleNote(n.id)}
+                                className="cursor-pointer rounded p-0.5 text-[var(--app-ink-muted)] hover:text-rose-600"
+                                aria-label="Supprimer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
                           {n.textSnapshot && (
                             <p className="mt-1.5 line-clamp-3 font-serif italic text-[var(--app-ink-muted)]">
@@ -4109,21 +4153,23 @@ export function BibleView({
                         <span className={`h-4 w-4 rounded-full ${HIGHLIGHT_STYLES[c].dot}`} />
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      disabled={!hasHighlightInRange}
-                      onClick={async () => {
-                        await clearOverlappingHighlights(lo, hi);
-                        setExtendedModalOpen(false);
-                        showToast(`Surbrillance retirée (${rangeLabel}).`);
-                      }}
-                      title="Enlever la surbrillance de cette plage"
-                      aria-label="Enlever la surbrillance de cette plage"
-                      className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-rose-400/45 bg-rose-500/20 text-rose-200 transition hover:bg-rose-500/35 disabled:cursor-not-allowed disabled:opacity-35"
-                    >
-                      <Eraser className="h-3.5 w-3.5" />
-                    </button>
                   </div>
+                </div>
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    disabled={!hasHighlightInRange}
+                    onClick={async () => {
+                      await clearOverlappingHighlights(lo, hi);
+                      setExtendedModalOpen(false);
+                      showToast(`Surbrillance retirée (${rangeLabel}).`);
+                    }}
+                    title="Enlever la surbrillance de cette plage"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-rose-400/50 bg-rose-500/20 px-3 py-1.5 text-[11px] font-semibold text-rose-100 transition hover:bg-rose-500/35 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>Enlever surbrillance ({rangeLabel})</span>
+                  </button>
                 </div>
               </div>
 
@@ -4585,6 +4631,11 @@ export function BibleView({
           </div>
         </div>
       )}
+      <NoteFullscreenPrintModal
+        open={Boolean(printNoteDoc)}
+        onClose={() => setPrintNoteDoc(null)}
+        doc={printNoteDoc}
+      />
     </div>
   );
 }

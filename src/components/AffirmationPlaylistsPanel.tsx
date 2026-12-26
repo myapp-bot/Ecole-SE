@@ -15,6 +15,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AbLoopBar, type AudioRepeatMode } from './AbLoopBar';
 import {
   affirmationVoiceKey,
   generatePlaylistId,
@@ -77,6 +78,7 @@ export function AffirmationPlaylistsPanel({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [playGainDb, setPlayGainDb] = useState(0);
   const [ambientVol, setAmbientVol] = useState(0.22);
+  const [repeatMode, setRepeatMode] = useState<AudioRepeatMode>('all');
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
@@ -86,11 +88,13 @@ export function AffirmationPlaylistsPanel({
   const queueIdsRef = useRef<string[]>([]);
   const queueIdxRef = useRef(0);
   const playingRef = useRef(false);
+  const repeatModeRef = useRef<AudioRepeatMode>('all');
 
   activePlaylistRef.current = activePlaylist;
   queueIdsRef.current = queueIds;
   queueIdxRef.current = queueIndex;
   playingRef.current = isPlaying;
+  repeatModeRef.current = repeatMode;
 
   useEffect(() => {
     saveAffirmationPlaylists(playlists);
@@ -148,7 +152,7 @@ export function AffirmationPlaylistsPanel({
     }
     let idx = nextIdx;
     if (idx >= ids.length) {
-      if (pl.loop) {
+      if (repeatModeRef.current === 'all' || (pl.loop && repeatModeRef.current !== 'none')) {
         idx = 0;
       } else {
         setIsPlaying(false);
@@ -176,7 +180,11 @@ export function AffirmationPlaylistsPanel({
     gapTimerRef.current = setTimeout(() => {
       setIsWaitingGap(false);
       if (playingRef.current) {
-        advanceTo(queueIdxRef.current + 1);
+        if (repeatModeRef.current === 'one') {
+          playItemAt(queueIdxRef.current);
+        } else {
+          advanceTo(queueIdxRef.current + 1);
+        }
       }
     }, Math.max(400, waitMs));
   };
@@ -224,6 +232,7 @@ export function AffirmationPlaylistsPanel({
     queueIdxRef.current = 0;
     setIsPlaying(true);
     playingRef.current = true;
+    setRepeatMode(pl.loop ? 'all' : 'none');
 
     if (pl.ambientTrack && pl.ambientTrack !== 'none') {
       if (!ambientRef.current) ambientRef.current = new AmbientSoundEngine();
@@ -554,6 +563,16 @@ export function AffirmationPlaylistsPanel({
               )}
             </div>
           </div>
+
+          <AbLoopBar
+            mediaRef={audioRef}
+            srcKey={activeItem.id}
+            compact
+            repeatMode={repeatMode}
+            onCycleRepeatMode={() =>
+              setRepeatMode((m) => (m === 'none' ? 'one' : m === 'one' ? 'all' : 'none'))
+            }
+          />
         </div>
       )}
 

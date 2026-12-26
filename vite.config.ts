@@ -52,7 +52,7 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,mjs,css,html,ico,png,svg,woff2,wasm}'],
           globIgnores: ['**/assets/aistudio/**', '**/src/assets/**', '**/*.map', '**/node_modules/**'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/assets\/aistudio\//],
           cleanupOutdatedCaches: true,

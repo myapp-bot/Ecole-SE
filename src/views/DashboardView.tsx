@@ -749,7 +749,7 @@ export function DashboardView({ onNavigate }: DashboardViewProps) {
               <div className="grid gap-2.5 sm:grid-cols-2">
                 {habits.slice(0, 6).map((h) => {
                   const done = h.checkedDates.includes(today);
-                  const hStreak = computeGoalHabitStreak(h.checkedDates);
+                  const hStreak = computeGoalHabitStreak(h.checkedDates, h);
                   const HabitIcon = getGoalHabitIconComponent(h.icon || 'Flame');
                   return (
                     <button

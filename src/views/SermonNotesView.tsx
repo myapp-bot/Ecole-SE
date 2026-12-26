@@ -7,6 +7,7 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Maximize2,
   Mic,
   Pause,
   Play,
@@ -25,6 +26,8 @@ import { AbLoopBar } from '../components/AbLoopBar';
 import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { CategorySelect } from '../components/CategorySelect';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import {
   FormattedNoteToolbar,
   TypographyPopoverButton,
@@ -148,6 +151,7 @@ export function SermonNotesView({ pendingVerse, onConsumePendingVerse }: SermonN
   const [searchText, setSearchText] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptyNote);
+  const [printOpen, setPrintOpen] = useState(false);
   const [points, setPoints] = useState<SermonPoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
@@ -722,6 +726,15 @@ export function SermonNotesView({ pendingVerse, onConsumePendingVerse }: SermonN
               className="w-full min-w-0 flex-1 bg-transparent font-serif text-xl font-semibold focus:outline-none sm:text-2xl"
             />
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPrintOpen(true)}
+                title="Plein écran / PDF / Image"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-2.5 py-2 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+              >
+                <Maximize2 className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                <span className="hidden sm:inline">PDF / Image</span>
+              </button>
               <button
                 type="button"
                 onClick={handleTransferToPreaching}
@@ -1552,6 +1565,47 @@ export function SermonNotesView({ pendingVerse, onConsumePendingVerse }: SermonN
               notes: prev.notes ? `${prev.notes}\n\n${snippet}` : snippet,
             }));
           }
+        }}
+      />
+      <NoteFullscreenPrintModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        doc={{
+          title: draft.title || 'Note de sermon',
+          subtitle: [draft.speaker, draft.church].filter(Boolean).join(' · ') || 'Écoute de sermon',
+          categoryLabel: 'Note de sermon',
+          dateLabel: draft.date ? formatFrenchDate(draft.date) : undefined,
+          metadata: [
+            ...(draft.scriptureRef ? [{ label: 'Référence', value: draft.scriptureRef }] : []),
+            ...(draft.series ? [{ label: 'Série', value: draft.series }] : []),
+            ...(draft.tags ? [{ label: 'Mots-clés', value: draft.tags }] : []),
+          ],
+          sections: [
+            ...(draft.notes ? [{ heading: 'Notes', content: draft.notes }] : []),
+            ...(draft.centralIdea ? [{ heading: 'Idée centrale', content: draft.centralIdea }] : []),
+            ...(draft.introduction ? [{ heading: 'Introduction', content: draft.introduction }] : []),
+            ...(() => {
+              const pts = parsePoints(draft.structuredPoints);
+              return pts.length > 0
+                ? [
+                    {
+                      heading: 'Points retenus',
+                      content: pts
+                        .map(
+                          (p, i) =>
+                            `### ${i + 1}. ${p.title || 'Point'}${p.verseRef ? ` (${p.verseRef})` : ''}\n${p.verseText ? `> ${p.verseText}\n` : ''}${p.content || ''}${p.illustration ? `\n\n*Illustration :* ${p.illustration}` : ''}`
+                        )
+                        .join('\n\n'),
+                    },
+                  ]
+                : [];
+            })(),
+            ...(draft.illustrations ? [{ heading: 'Illustrations', content: draft.illustrations }] : []),
+            ...(draft.applications ? [{ heading: 'Applications', content: draft.applications }] : []),
+            ...(draft.conclusion ? [{ heading: 'Conclusion', content: draft.conclusion }] : []),
+            ...(draft.personalWord ? [{ heading: 'Parole personnelle', content: draft.personalWord }] : []),
+            ...(draft.aiSummary ? [{ heading: 'Résumé', content: draft.aiSummary }] : []),
+          ],
         }}
       />
     </div>

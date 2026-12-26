@@ -6,6 +6,7 @@ import {
   Eye,
   Link2,
   ListMusic,
+  Maximize2,
   Mic,
   Pause,
   Play,
@@ -13,6 +14,7 @@ import {
   RotateCcw,
   Square,
   Star,
+  Timer,
   Trash2,
   Volume2,
   VolumeX,
@@ -36,7 +38,15 @@ import { AbLoopBar } from '../components/AbLoopBar';
 import { AffirmationPlaylistsPanel } from '../components/AffirmationPlaylistsPanel';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
 import { CategorySelect } from '../components/CategorySelect';
+import {
+  GoalFocusTimer,
+  loadGoalSessions,
+  saveGoalSessions,
+  type GoalFocusSession,
+} from '../components/GoalFocusTimer';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
 import { VisualImageControl } from '../components/VisualImageControl';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import {
   declarationImageKey,
   deleteVisualImage,
@@ -147,10 +157,12 @@ export function AffirmationsView({
     restoreDefaults: restoreDeclarationCategories,
   } = useSectionCategories('declarations', AFFIRMATION_CATEGORIES);
 
-  const [mainTab, setMainTab] = useState<'declarations' | 'playlists'>('declarations');
+  const [mainTab, setMainTab] = useState<'declarations' | 'playlists' | 'pomodoro'>('declarations');
   const [filter, setFilter] = useState<DeclarationFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [voiceMap, setVoiceMap] = useState<Record<string, boolean>>({});
+  const [focusSessions, setFocusSessions] = useState<GoalFocusSession[]>(() => loadGoalSessions());
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
 
   // Create / Edit modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -315,7 +327,12 @@ export function AffirmationsView({
     setStatement(pendingVerse.text);
     setVisualization('');
     setCategory(AFFIRMATION_CATEGORIES[0]);
-    setScriptureRef(pendingVerse.reference);
+    const refWithVersion =
+      pendingVerse.versionName &&
+      !pendingVerse.reference.toLowerCase().includes(pendingVerse.versionName.toLowerCase())
+        ? `${pendingVerse.reference} (${pendingVerse.versionName})`
+        : pendingVerse.reference;
+    setScriptureRef(refWithVersion);
     setScriptureText(pendingVerse.text);
     setDailyTarget(3);
     setLinkedGoalId('');
@@ -697,11 +714,11 @@ export function AffirmationsView({
       </div>
 
       {/* Main Tab Switcher */}
-      <div className="flex items-center gap-2 border-b border-[var(--app-border)] pb-3">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--app-border)] pb-3">
         <button
           type="button"
           onClick={() => setMainTab('declarations')}
-          className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 text-xs font-medium transition ${
+          className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-medium transition ${
             mainTab === 'declarations'
               ? 'app-accent-btn'
               : 'border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
@@ -713,7 +730,7 @@ export function AffirmationsView({
         <button
           type="button"
           onClick={() => setMainTab('playlists')}
-          className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 text-xs font-medium transition ${
+          className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-medium transition ${
             mainTab === 'playlists'
               ? 'app-accent-btn'
               : 'border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
@@ -721,6 +738,18 @@ export function AffirmationsView({
         >
           <ListMusic className="h-3.5 w-3.5" />
           Playlists & audio
+        </button>
+        <button
+          type="button"
+          onClick={() => setMainTab('pomodoro')}
+          className={`inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-medium transition ${
+            mainTab === 'pomodoro'
+              ? 'app-accent-btn'
+              : 'border border-[var(--app-border)] bg-[var(--app-surface)] text-[var(--app-ink-muted)]'
+          }`}
+        >
+          <Timer className="h-3.5 w-3.5" />
+          Pomodoro & Ambiance
         </button>
       </div>
 
@@ -730,6 +759,26 @@ export function AffirmationsView({
           voiceMap={voiceMap}
           onIncrementAffirmation={(id) => incrementAffirmation(id)}
           showToast={showToast}
+        />
+      ) : mainTab === 'pomodoro' ? (
+        <GoalFocusTimer
+          goals={goals}
+          sessions={focusSessions}
+          onSessionCompleted={(session) => {
+            setFocusSessions((prev) => {
+              const next = [session, ...prev];
+              saveGoalSessions(next);
+              return next;
+            });
+            showToast(`Session terminée (${session.durationMinutes} min).`);
+          }}
+          onDeleteSession={(id) => {
+            setFocusSessions((prev) => {
+              const next = prev.filter((s) => s.id !== id);
+              saveGoalSessions(next);
+              return next;
+            });
+          }}
         />
       ) : (
         <>
@@ -954,9 +1003,35 @@ export function AffirmationsView({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        onClick={() =>
+                          setPrintDoc({
+                            title: item.title,
+                            subtitle: `Déclaration · ${item.category}`,
+                            categoryLabel: 'Déclaration',
+                            metadata: item.scriptureRef
+                              ? [{ label: 'Référence', value: item.scriptureRef }]
+                              : undefined,
+                            sections: [
+                              { heading: 'Proclamation', content: `« ${item.statement} »`, isQuote: true },
+                              ...(item.scriptureText
+                                ? [{ heading: 'Verset d’ancrage', content: item.scriptureText }]
+                                : []),
+                              ...(item.visualization?.trim()
+                                ? [{ heading: 'Visualisation intérieure', content: item.visualization }]
+                                : []),
+                            ],
+                          })
+                        }
+                        title="Plein écran / PDF / Image"
+                        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-accent)]"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => resetAffirmationToday(item.id)}
                         title="Remettre le compteur du jour à zéro"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+                        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
                       </button>
@@ -964,7 +1039,7 @@ export function AffirmationsView({
                         type="button"
                         onClick={() => openEdit(item)}
                         title="Modifier"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+                        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
@@ -972,7 +1047,7 @@ export function AffirmationsView({
                         type="button"
                         onClick={() => handleDelete(item.id)}
                         title="Supprimer"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-red-500/10 hover:text-red-600"
+                        className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg text-[var(--app-ink-muted)] hover:bg-red-500/10 hover:text-red-600"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1013,8 +1088,9 @@ export function AffirmationsView({
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-              <div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <div className="space-y-4">
+              <div className="min-w-0">
                 <label className="mb-1 block text-xs font-medium text-[var(--app-ink-muted)]">
                   Catégorie
                 </label>
@@ -1296,9 +1372,10 @@ export function AffirmationsView({
                   </div>
                 )}
               </div>
+              </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--app-border)] bg-[var(--app-surface-muted)] px-5 py-3">
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[var(--app-border)] bg-[var(--app-surface-muted)] px-5 py-3">
               <button
                 type="button"
                 onClick={handleCloseModal}
@@ -1415,45 +1492,48 @@ export function AffirmationsView({
             </div>
 
             {visualVoiceUrl && (
-              <div className="flex flex-wrap items-center justify-center gap-3">
-                <audio
-                  ref={visualAudioRef}
-                  src={visualVoiceUrl}
-                  onEnded={() => setVisualVoicePlaying(false)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={handleToggleVisualVoice}
-                  className="inline-flex min-h-[40px] items-center gap-2 rounded-full border border-[var(--app-gold)]/50 bg-[var(--app-surface)] px-4 text-xs font-medium text-[var(--app-ink)]"
-                >
-                  {visualVoicePlaying ? (
-                    <>
-                      <Pause className="h-3.5 w-3.5 text-[var(--app-gold)]" />
-                      Arrêter ma voix
-                    </>
-                  ) : (
-                    <>
-                      <Play className="h-3.5 w-3.5 text-[var(--app-gold)]" />
-                      Lire ma voix
-                    </>
-                  )}
-                </button>
-                <label className="flex items-center gap-2 text-[11px] text-[var(--app-ink-muted)]">
-                  <span>Gain</span>
-                  <input
-                    type="range"
-                    min={-12}
-                    max={12}
-                    step={1}
-                    value={playGainDb}
-                    onChange={(e) => setPlayGainDb(Number(e.target.value))}
-                    className="w-20 accent-[var(--app-gold)]"
+              <div className="w-full max-w-md space-y-2.5">
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <audio
+                    ref={visualAudioRef}
+                    src={visualVoiceUrl}
+                    onEnded={() => setVisualVoicePlaying(false)}
+                    className="hidden"
                   />
-                  <span className="w-10 text-right font-mono tabular-nums text-[var(--app-ink)]">
-                    {formatDb(playGainDb)}
-                  </span>
-                </label>
+                  <button
+                    type="button"
+                    onClick={handleToggleVisualVoice}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-full border border-[var(--app-gold)]/50 bg-[var(--app-surface)] px-4 text-xs font-medium text-[var(--app-ink)]"
+                  >
+                    {visualVoicePlaying ? (
+                      <>
+                        <Pause className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+                        Arrêter ma voix
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+                        Lire ma voix
+                      </>
+                    )}
+                  </button>
+                  <label className="flex items-center gap-2 text-[11px] text-[var(--app-ink-muted)]">
+                    <span>Gain</span>
+                    <input
+                      type="range"
+                      min={-12}
+                      max={12}
+                      step={1}
+                      value={playGainDb}
+                      onChange={(e) => setPlayGainDb(Number(e.target.value))}
+                      className="w-20 accent-[var(--app-gold)]"
+                    />
+                    <span className="w-10 text-right font-mono tabular-nums text-[var(--app-ink)]">
+                      {formatDb(playGainDb)}
+                    </span>
+                  </label>
+                </div>
+                <AbLoopBar mediaRef={visualAudioRef} srcKey={visualVoiceUrl} compact />
               </div>
             )}
 
@@ -1486,11 +1566,22 @@ export function AffirmationsView({
         onClose={() => setPickerOpen(false)}
         title="Choisir un verset pour cette déclaration"
         onSelect={(handoff) => {
-          setScriptureRef(handoff.reference);
+          const refWithVersion =
+            handoff.versionName &&
+            !handoff.reference.toLowerCase().includes(handoff.versionName.toLowerCase())
+              ? `${handoff.reference} (${handoff.versionName})`
+              : handoff.reference;
+          setScriptureRef(refWithVersion);
           setScriptureText(handoff.insertMode === 'ref_only' ? '' : handoff.text);
           if (!statement.trim() && handoff.text.trim()) setStatement(handoff.text);
-          if (!title.trim()) setTitle(`Déclaration · ${handoff.reference}`);
+          if (!title.trim()) setTitle(`Déclaration · ${refWithVersion}`);
         }}
+      />
+
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
       />
     </div>
   );

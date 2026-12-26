@@ -62,12 +62,12 @@ function clampStringArray(val: unknown, maxItems: number, maxLen: number): strin
 }
 
 function serializePlanDays(days: ReadingPlanDay[]): ReadingPlanDay[] {
-  return days.slice(0, 31).map((d, idx) => ({
+  return days.slice(0, 366).map((d, idx) => ({
     day: Math.max(1, Math.min(366, Number(d.day) || idx + 1)),
     title: clampString(d.title, 160),
     note: d.note ? clampString(d.note, 400) : '',
     passages: Array.isArray(d.passages)
-      ? d.passages.slice(0, 6).map((p) => ({
+      ? d.passages.slice(0, 12).map((p) => ({
           bookNumber: Number(p.bookNumber) || 230,
           label: clampString(p.label, 80),
           chapter: Math.max(1, Number(p.chapter) || 1),

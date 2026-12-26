@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   ExternalLink,
+  Maximize2,
   Newspaper,
   Pencil,
   Plus,
@@ -12,6 +13,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import {
   ARTICLE_SOURCE_LABELS,
   ARTICLE_STATUS_LABELS,
@@ -66,6 +69,7 @@ export function ArticlesView() {
   const [previewMode, setPreviewMode] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
   const [viewing, setViewing] = useState<ChristianArticle | null>(null);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
 
   // Form fields
   const [title, setTitle] = useState('');
@@ -625,6 +629,30 @@ export function ArticlesView() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
+                      onClick={() =>
+                        setPrintDoc({
+                          title: a.title,
+                          subtitle: [a.author, a.platform || ARTICLE_SOURCE_LABELS[a.sourceType]].filter(Boolean).join(' · '),
+                          categoryLabel: 'Article chrétien',
+                          dateLabel: formatFrenchDate(a.date),
+                          metadata: [
+                            ...(a.scriptureRef ? [{ label: 'Référence', value: a.scriptureRef }] : []),
+                            ...(a.tags ? [{ label: 'Mots-clés', value: a.tags }] : []),
+                          ],
+                          sections: [
+                            ...(a.content ? [{ heading: 'Contenu / Notes', content: a.content }] : []),
+                            ...(a.url ? [{ heading: 'Source', content: a.url }] : []),
+                          ],
+                        })
+                      }
+                      aria-label="Plein écran / PDF / Image"
+                      title="Plein écran / PDF / Image"
+                      className="cursor-pointer p-1.5 text-[var(--app-ink-muted)] hover:text-[var(--app-accent)]"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => openEdit(a)}
                       aria-label="Modifier"
                       className="cursor-pointer p-1.5 text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]"
@@ -673,14 +701,40 @@ export function ArticlesView() {
                   {viewing.author ? ` · ${viewing.author}` : ''}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setViewing(null)}
-                aria-label="Fermer"
-                className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintDoc({
+                      title: viewing.title,
+                      subtitle: [viewing.author, viewing.platform || ARTICLE_SOURCE_LABELS[viewing.sourceType]].filter(Boolean).join(' · '),
+                      categoryLabel: 'Article chrétien',
+                      dateLabel: formatFrenchDate(viewing.date),
+                      metadata: [
+                        ...(viewing.scriptureRef ? [{ label: 'Référence', value: viewing.scriptureRef }] : []),
+                        ...(viewing.tags ? [{ label: 'Mots-clés', value: viewing.tags }] : []),
+                      ],
+                      sections: [
+                        ...(viewing.content ? [{ heading: 'Contenu / Notes', content: viewing.content }] : []),
+                        ...(viewing.url ? [{ heading: 'Source', content: viewing.url }] : []),
+                      ],
+                    })
+                  }
+                  aria-label="Plein écran / PDF / Image"
+                  title="Plein écran / PDF / Image"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)] hover:text-[var(--app-accent)]"
+                >
+                  <Maximize2 className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewing(null)}
+                  aria-label="Fermer"
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--app-ink-muted)] hover:bg-[var(--app-surface-muted)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
               {viewing.scriptureRef && (
@@ -743,6 +797,12 @@ export function ArticlesView() {
           setScriptureRef(h.reference);
           setContent((prev) => (prev.trim() ? `${prev.trim()}\n\n${snippet}` : snippet));
         }}
+      />
+
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
       />
     </div>
   );

@@ -5,6 +5,7 @@ import {
   Headphones,
   Lightbulb,
   Loader2,
+  Maximize2,
   Mic,
   Plus,
   Presentation,
@@ -21,12 +22,19 @@ import {
   TypographyPopoverButton,
 } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { apiUrl, formatClientAiError } from '../lib/api';
 import { dispatchOpenBibleRef, formatVerseInsertSnippet } from '../lib/handoff';
 import { useBackOverlay } from '../lib/backNavigation';
-import { generateDocId, SERMON_AI_TASKS, SERMON_STATUS_LABELS, todayIso } from '../lib/constants';
+import {
+  formatFrenchDate,
+  generateDocId,
+  SERMON_AI_TASKS,
+  SERMON_STATUS_LABELS,
+  todayIso,
+} from '../lib/constants';
 import { PulpitMode } from './PulpitMode';
 import type {
   Sermon,
@@ -110,6 +118,7 @@ export function PreachingView({
   const [statusFilter, setStatusFilter] = useState<'all' | SermonStatus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState(emptyDraft);
+  const [printOpen, setPrintOpen] = useState(false);
   const [points, setPoints] = useState<SermonPoint[]>([]);
   const [saving, setSaving] = useState(false);
   const [pulpitOpen, setPulpitOpen] = useState(false);
@@ -535,9 +544,17 @@ export function PreachingView({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="rounded-lg border border-[#DDD6CA] p-2 text-[#57524A] hover:bg-[#F5F1E9] dark:border-[#303640] dark:text-[#B8B2A9]"
-                title="Imprimer"
+                onClick={() => setPrintOpen(true)}
+                className="cursor-pointer rounded-lg border border-[#DDD6CA] p-2 text-[#57524A] hover:bg-[#F5F1E9] dark:border-[#303640] dark:text-[#B8B2A9]"
+                title="Plein écran / PDF / Image"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrintOpen(true)}
+                className="cursor-pointer rounded-lg border border-[#DDD6CA] p-2 text-[#57524A] hover:bg-[#F5F1E9] dark:border-[#303640] dark:text-[#B8B2A9]"
+                title="Imprimer / PDF"
               >
                 <Printer className="h-3.5 w-3.5" />
               </button>
@@ -1111,6 +1128,47 @@ export function PreachingView({
                 : snippet,
             }));
           }
+        }}
+      />
+      <NoteFullscreenPrintModal
+        open={printOpen}
+        onClose={() => setPrintOpen(false)}
+        doc={{
+          title: draft.title || 'Prédication',
+          subtitle: [draft.series, draft.location, draft.audience].filter(Boolean).join(' · ') || 'Atelier de prédication',
+          categoryLabel: 'Prédication',
+          dateLabel: draft.date ? formatFrenchDate(draft.date) : undefined,
+          metadata: draft.scriptureRef ? [{ label: 'Référence', value: draft.scriptureRef }] : undefined,
+          sections: [
+            ...(draft.scriptureText
+              ? [{ heading: 'Texte biblique', content: draft.scriptureText, isQuote: true }]
+              : []),
+            ...(draft.centralIdea ? [{ heading: 'Idée centrale', content: draft.centralIdea }] : []),
+            ...(draft.introduction ? [{ heading: 'Introduction', content: draft.introduction }] : []),
+            ...(draft.development ? [{ heading: 'Développement', content: draft.development }] : []),
+            ...(draft.structuredPoints
+              ? (() => {
+                  const pts = parsePoints(draft.structuredPoints);
+                  return [
+                    {
+                      heading: 'Plan / Points',
+                      content:
+                        pts.length > 0
+                          ? pts
+                              .map(
+                                (p, i) =>
+                                  `### ${i + 1}. ${p.title || 'Point'}${p.verseRef ? ` (${p.verseRef})` : ''}\n${p.verseText ? `> ${p.verseText}\n` : ''}${p.content || ''}${p.illustration ? `\n\n*Illustration :* ${p.illustration}` : ''}`
+                              )
+                              .join('\n\n')
+                          : draft.structuredPoints,
+                    },
+                  ];
+                })()
+              : []),
+            ...(draft.illustrations ? [{ heading: 'Illustrations', content: draft.illustrations }] : []),
+            ...(draft.applications ? [{ heading: 'Applications', content: draft.applications }] : []),
+            ...(draft.conclusion ? [{ heading: 'Conclusion', content: draft.conclusion }] : []),
+          ],
         }}
       />
     </div>

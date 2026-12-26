@@ -22,6 +22,7 @@ import {
   Highlighter,
   ImagePlus,
   Loader2,
+  Maximize2,
   PanelRightClose,
   PanelRightOpen,
   ScrollText,
@@ -34,6 +35,9 @@ import {
   X,
 } from 'lucide-react';
 import { AiContentActions } from '../components/AiContentActions';
+import { NotebookLmPanel } from '../components/NotebookLmPanel';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import { ANALYSIS_KIND_LABELS } from '../lib/constants';
 import {
   buildRepresentativeExcerpt,
@@ -188,6 +192,7 @@ export function EpubReader({ book, onClose, onSendToPreaching }: EpubReaderProps
   const [hudVisible, setHudVisible] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
+  const [printAnalysisDoc, setPrintAnalysisDoc] = useState<ExportableNoteDocument | null>(null);
   const [readingMode, setReadingMode] = useState<ReadingMode>(() => {
     try {
       return localStorage.getItem(READER_MODE_KEY) === 'scroll' ? 'scroll' : 'paginated';
@@ -1858,6 +1863,12 @@ export function EpubReader({ book, onClose, onSendToPreaching }: EpubReaderProps
 
                 {sideTab === 'ai' && (
                   <div className="space-y-4">
+                    <NotebookLmPanel
+                      bookId={book.id}
+                      bookTitle={book.title}
+                      onOpenLightbox={(src, caption) => setLightboxImg({ src, caption })}
+                      onNotify={showToast}
+                    />
                     <div className="space-y-3 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5">
                       <p className="text-[11px] leading-relaxed text-[var(--app-ink-muted)]">
                         Étude structurée et visuelle. Utilisez{' '}
@@ -1989,18 +2000,46 @@ export function EpubReader({ book, onClose, onSendToPreaching }: EpubReaderProps
                                 </p>
                               )}
                             </div>
-                            <button
-                              type="button"
-                              onClick={async () => {
-                                await removeBookAnalysis(book.id, a.id);
-                                await deleteVisualImage(bookAnalysisImageKey(a.id));
-                                setAnalyses((prev) => prev.filter((item) => item.id !== a.id));
-                              }}
-                              aria-label={t.common.deleteLabel}
-                              className="cursor-pointer p-1 text-[var(--app-ink-muted)] hover:text-red-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrintAnalysisDoc({
+                                    title: ANALYSIS_KIND_LABELS[a.kind],
+                                    subtitle: `${book.title}${a.chapterTitle ? ` · ${a.chapterTitle}` : ''}`,
+                                    categoryLabel: 'Analyse livre',
+                                    dateLabel: typeof a.createdAt === 'string' ? a.createdAt.slice(0, 10) : undefined,
+                                    sections: [
+                                      ...(a.authorIdeas
+                                        ? [{ heading: 'Idées de l’auteur', content: a.authorIdeas }]
+                                        : []),
+                                      ...(a.bibleReferences
+                                        ? [{ heading: 'Références bibliques', content: a.bibleReferences }]
+                                        : []),
+                                      ...(a.aiInsights
+                                        ? [{ heading: 'Analyse & pistes', content: a.aiInsights }]
+                                        : []),
+                                    ],
+                                  })
+                                }
+                                title="Plein écran / PDF / Image"
+                                className="cursor-pointer rounded p-1 text-[var(--app-ink-muted)] hover:text-[var(--app-accent)]"
+                              >
+                                <Maximize2 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await removeBookAnalysis(book.id, a.id);
+                                  await deleteVisualImage(bookAnalysisImageKey(a.id));
+                                  setAnalyses((prev) => prev.filter((item) => item.id !== a.id));
+                                }}
+                                aria-label={t.common.deleteLabel}
+                                className="cursor-pointer p-1 text-[var(--app-ink-muted)] hover:text-red-600"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </div>
 
                           <div
@@ -2225,6 +2264,12 @@ export function EpubReader({ book, onClose, onSendToPreaching }: EpubReaderProps
           </p>
         </div>
       )}
+
+      <NoteFullscreenPrintModal
+        open={Boolean(printAnalysisDoc)}
+        onClose={() => setPrintAnalysisDoc(null)}
+        doc={printAnalysisDoc}
+      />
     </div>
   );
 }

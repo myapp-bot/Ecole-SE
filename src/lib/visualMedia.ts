@@ -46,6 +46,14 @@ export function bookCoverImageKey(bookId: string): string {
   return `book_cover_${bookId}`;
 }
 
+export function habitImageKey(habitId: string): string {
+  return `habit_img_${habitId}`;
+}
+
+export function notebookLmImageKey(bookId: string, imageId: string): string {
+  return `nlm_img_${bookId}_${imageId}`;
+}
+
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(MEDIA_DB_NAME, MEDIA_DB_VERSION);

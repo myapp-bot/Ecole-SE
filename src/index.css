@@ -373,3 +373,55 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Structured Note Print / PDF Export */
+@media print {
+  @page {
+    size: A4;
+    margin: 16mm 14mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    overflow: visible !important;
+  }
+
+  #root {
+    display: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .ese-print-portal {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  .ese-print-portal > div {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  .ese-print-sheet {
+    max-width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+    padding: 0 !important;
+  }
+
+  .ese-print-section {
+    break-inside: avoid-page;
+  }
+}
+

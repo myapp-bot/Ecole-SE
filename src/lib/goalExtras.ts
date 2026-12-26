@@ -67,24 +67,77 @@ export interface GoalActionPlan {
 export type GoalActionPlansMap = Record<string, GoalActionPlan>;
 
 // --- Dedicated Habits ---
-export type HabitFrequency = 'daily' | 'weekdays' | 'weekly';
+export type HabitFrequency =
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'specific_days'
+  | 'monthly'
+  | 'periodic'
+  | 'annual'
+  | 'once';
 export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+export type HabitPriority = 'low' | 'normal' | 'high';
 
 export interface HabitItem {
   id: string;
   title: string;
   icon?: string;
   category: string;
+  scheduleMode?: 'once' | 'recurring';
   frequency: HabitFrequency;
+  specificDays?: number[]; // 0 = Dim ... 6 = Sam
+  monthDay?: number; // 1..31
+  intervalDays?: number; // every N days
+  annualDate?: string; // MM-DD
+  onceDate?: string; // YYYY-MM-DD
+  startDate?: string; // YYYY-MM-DD
   timeOfDay: HabitTimeOfDay;
+  scheduledTime?: string; // HH:mm
+  durationMinutes?: number;
+  tags?: string[];
+  hasImage?: boolean;
+  priority?: HabitPriority;
+  color?: string;
   targetValue?: number;
   unit?: string;
   linkedGoalId?: string;
   reminderTime?: string;
+  reminderEnabled?: boolean;
+  googleCalendarEnabled?: boolean;
+  googleCalendarEventId?: string;
   notes?: string;
   checkedDates: string[];
   createdAt: string;
 }
+
+export const HABIT_COLOR_SWATCHES: { hex: string; label: string }[] = [
+  { hex: '#2563EB', label: 'Bleu' },
+  { hex: '#0D9488', label: 'Turquoise' },
+  { hex: '#16A34A', label: 'Émeraude' },
+  { hex: '#D97706', label: 'Ambre' },
+  { hex: '#9A4D0D', label: 'Cuivre' },
+  { hex: '#DC2626', label: 'Rubis' },
+  { hex: '#7C3AED', label: 'Violet' },
+  { hex: '#DB2777', label: 'Rose' },
+  { hex: '#475569', label: 'Ardoise' },
+];
+
+export const HABIT_PRIORITY_LABELS: Record<HabitPriority, string> = {
+  low: 'Basse',
+  normal: 'Normale',
+  high: 'Élevée',
+};
+
+export const WEEKDAY_SHORT_LABELS: { day: number; short: string; label: string }[] = [
+  { day: 1, short: 'Lun', label: 'Lundi' },
+  { day: 2, short: 'Mar', label: 'Mardi' },
+  { day: 3, short: 'Mer', label: 'Mercredi' },
+  { day: 4, short: 'Jeu', label: 'Jeudi' },
+  { day: 5, short: 'Ven', label: 'Vendredi' },
+  { day: 6, short: 'Sam', label: 'Samedi' },
+  { day: 0, short: 'Dim', label: 'Dimanche' },
+];
 
 export const DEFAULT_HABIT_CATEGORIES = [
   'Prière',
@@ -120,9 +173,14 @@ export const DEFAULT_GOAL_UNITS = [
 ];
 
 export const HABIT_FREQUENCY_LABELS: Record<HabitFrequency, string> = {
-  daily: 'Chaque jour',
+  daily: 'Quotidien',
   weekdays: 'Jours de semaine',
   weekly: 'Hebdomadaire',
+  specific_days: 'Jours spécifiques',
+  monthly: 'Mensuel',
+  periodic: 'Périodique',
+  annual: 'Annuel',
+  once: 'Une fois',
 };
 
 export const HABIT_TIME_LABELS: Record<HabitTimeOfDay, string> = {
@@ -364,42 +422,242 @@ export function getLast7Days() {
   return getLastNDays(7);
 }
 
-export function computeGoalHabitStreak(dates: string[]): number {
+function parseIsoDay(isoDate: string): Date {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y || 2026, (m || 1) - 1, d || 1, 12, 0, 0, 0);
+}
+
+function toIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function getIsoWeekRange(isoDate: string): { startIso: string; endIso: string } {
+  const d = parseIsoDay(isoDate);
+  const mondayOffset = (d.getDay() + 6) % 7;
+  const start = new Date(d);
+  start.setDate(d.getDate() - mondayOffset);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  return { startIso: toIsoDate(start), endIso: toIsoDate(end) };
+}
+
+export function hasCheckedInSameWeek(habit: HabitItem, isoDate: string): boolean {
+  const { startIso, endIso } = getIsoWeekRange(isoDate);
+  return habit.checkedDates.some((d) => d >= startIso && d <= endIso);
+}
+
+export function isHabitScheduledOnDate(habit: HabitItem, isoDate: string): boolean {
+  const startBoundary = habit.startDate || (habit.createdAt ? String(habit.createdAt).slice(0, 10) : '');
+  const isOnce = habit.scheduleMode === 'once' || habit.frequency === 'once';
+  if (isOnce) {
+    const target = habit.onceDate || habit.startDate || startBoundary || todayIso();
+    return isoDate === target;
+  }
+
+  if (habit.startDate && isoDate < habit.startDate) {
+    return false;
+  }
+
+  const dt = parseIsoDay(isoDate);
+  const dayOfWeek = dt.getDay();
+
+  switch (habit.frequency) {
+    case 'daily':
+      return true;
+    case 'weekdays':
+      return dayOfWeek >= 1 && dayOfWeek <= 5;
+    case 'weekly': {
+      if (Array.isArray(habit.specificDays) && habit.specificDays.length > 0) {
+        return habit.specificDays.includes(dayOfWeek);
+      }
+      const anchorIso = habit.startDate || startBoundary;
+      if (anchorIso && /^\d{4}-\d{2}-\d{2}$/.test(anchorIso)) {
+        return parseIsoDay(anchorIso).getDay() === dayOfWeek;
+      }
+      return dayOfWeek === 1;
+    }
+    case 'specific_days': {
+      if (!Array.isArray(habit.specificDays) || habit.specificDays.length === 0) return true;
+      return habit.specificDays.includes(dayOfWeek);
+    }
+    case 'monthly': {
+      const targetDay = habit.monthDay || (habit.startDate ? parseIsoDay(habit.startDate).getDate() : 1);
+      const lastDayOfMonth = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+      return dt.getDate() === Math.min(Math.max(1, targetDay), lastDayOfMonth);
+    }
+    case 'periodic': {
+      const interval = Math.max(2, habit.intervalDays || 3);
+      const anchorIso = habit.startDate || startBoundary || todayIso();
+      const anchor = parseIsoDay(/^\d{4}-\d{2}-\d{2}$/.test(anchorIso) ? anchorIso : todayIso());
+      const diff = Math.round((dt.getTime() - anchor.getTime()) / 86_400_000);
+      return diff >= 0 && diff % interval === 0;
+    }
+    case 'annual': {
+      const mmdd =
+        habit.annualDate && /^\d{2}-\d{2}$/.test(habit.annualDate)
+          ? habit.annualDate
+          : habit.startDate && /^\d{4}-\d{2}-\d{2}$/.test(habit.startDate)
+            ? habit.startDate.slice(5)
+            : (startBoundary || todayIso()).slice(5);
+      return isoDate.slice(5) === mmdd;
+    }
+    default:
+      return true;
+  }
+}
+
+export function formatHabitScheduleLabel(habit: HabitItem): string {
+  const isOnce = habit.scheduleMode === 'once' || habit.frequency === 'once';
+  if (isOnce) {
+    const d = habit.onceDate || habit.startDate;
+    return d ? `Une fois (${d.split('-').reverse().join('/')})` : 'Une fois';
+  }
+  switch (habit.frequency) {
+    case 'daily':
+      return 'Quotidien';
+    case 'weekdays':
+      return 'Lun–Ven';
+    case 'weekly': {
+      if (habit.specificDays && habit.specificDays.length > 0) {
+        const names = habit.specificDays
+          .map((d) => WEEKDAY_SHORT_LABELS.find((w) => w.day === d)?.short)
+          .filter(Boolean);
+        return `Hebdo (${names.join(', ')})`;
+      }
+      return 'Hebdomadaire';
+    }
+    case 'specific_days': {
+      const names = (habit.specificDays || [])
+        .map((d) => WEEKDAY_SHORT_LABELS.find((w) => w.day === d)?.short)
+        .filter(Boolean);
+      return names.length > 0 ? names.join(', ') : 'Jours spécifiques';
+    }
+    case 'monthly':
+      return `Mensuel (le ${habit.monthDay || 1})`;
+    case 'periodic':
+      return `Tous les ${Math.max(2, habit.intervalDays || 3)} j`;
+    case 'annual': {
+      const mmdd = habit.annualDate || (habit.startDate ? habit.startDate.slice(5) : '');
+      if (mmdd && /^\d{2}-\d{2}$/.test(mmdd)) {
+        const [mm, dd] = mmdd.split('-');
+        return `Annuel (${dd}/${mm})`;
+      }
+      return 'Annuel';
+    }
+    default:
+      return HABIT_FREQUENCY_LABELS[habit.frequency] || 'Quotidien';
+  }
+}
+
+export function computeGoalHabitStreak(dates: string[], habit?: HabitItem): number {
   const set = new Set(dates);
   if (set.size === 0) return 0;
+
+  if (!habit || habit.frequency === 'daily') {
+    let streak = 0;
+    const cursor = new Date();
+    cursor.setHours(12, 0, 0, 0);
+    if (!set.has(toIsoDate(cursor))) {
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    while (set.has(toIsoDate(cursor))) {
+      streak += 1;
+      cursor.setDate(cursor.getDate() - 1);
+    }
+    return streak;
+  }
+
+  if (habit.frequency === 'weekly') {
+    let streak = 0;
+    const cursor = new Date();
+    cursor.setHours(12, 0, 0, 0);
+    if (!hasCheckedInSameWeek(habit, toIsoDate(cursor))) {
+      cursor.setDate(cursor.getDate() - 7);
+    }
+    for (let w = 0; w < 104; w++) {
+      if (hasCheckedInSameWeek(habit, toIsoDate(cursor))) {
+        streak += 1;
+        cursor.setDate(cursor.getDate() - 7);
+      } else {
+        break;
+      }
+    }
+    return streak;
+  }
+
   let streak = 0;
   const cursor = new Date();
   cursor.setHours(12, 0, 0, 0);
-  const toIso = (d: Date) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-  if (!set.has(toIso(cursor))) {
-    cursor.setDate(cursor.getDate() - 1);
-  }
-  while (set.has(toIso(cursor))) {
-    streak += 1;
+  const startLimit = habit.startDate || '';
+  for (let i = 0; i < 400; i++) {
+    const iso = toIsoDate(cursor);
+    if (startLimit && iso < startLimit) break;
+    if (set.has(iso)) {
+      streak += 1;
+    } else if (i > 0 && isHabitScheduledOnDate(habit, iso)) {
+      break;
+    }
     cursor.setDate(cursor.getDate() - 1);
   }
   return streak;
 }
 
-export function computeLongestHabitStreak(dates: string[]): number {
+export function computeLongestHabitStreak(dates: string[], habit?: HabitItem): number {
   if (dates.length === 0) return 0;
   const sorted = Array.from(new Set(dates)).sort();
-  let best = 1;
-  let current = 1;
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = new Date(`${sorted[i - 1]}T12:00:00`);
-    const curr = new Date(`${sorted[i]}T12:00:00`);
-    const diffDays = Math.round((curr.getTime() - prev.getTime()) / 86_400_000);
-    if (diffDays === 1) {
+  if (!habit || habit.frequency === 'daily') {
+    let best = 1;
+    let current = 1;
+    for (let i = 1; i < sorted.length; i++) {
+      const prev = parseIsoDay(sorted[i - 1]);
+      const curr = parseIsoDay(sorted[i]);
+      const diffDays = Math.round((curr.getTime() - prev.getTime()) / 86_400_000);
+      if (diffDays === 1) {
+        current += 1;
+        if (current > best) best = current;
+      } else if (diffDays > 1) {
+        current = 1;
+      }
+    }
+    return best;
+  }
+
+  if (habit.frequency === 'weekly') {
+    const weeks = Array.from(new Set(sorted.map((d) => getIsoWeekRange(d).startIso))).sort();
+    let best = 1;
+    let current = 1;
+    for (let i = 1; i < weeks.length; i++) {
+      const prev = parseIsoDay(weeks[i - 1]);
+      const curr = parseIsoDay(weeks[i]);
+      const diffDays = Math.round((curr.getTime() - prev.getTime()) / 86_400_000);
+      if (diffDays === 7) {
+        current += 1;
+        if (current > best) best = current;
+      } else {
+        current = 1;
+      }
+    }
+    return best;
+  }
+
+  const firstIso = sorted[0];
+  const lastIso = todayIso() > sorted[sorted.length - 1] ? todayIso() : sorted[sorted.length - 1];
+  const checkedSet = new Set(sorted);
+  const cursor = parseIsoDay(firstIso);
+  const endDt = parseIsoDay(lastIso);
+  let best = 0;
+  let current = 0;
+  for (let guard = 0; guard < 800 && cursor <= endDt; guard++) {
+    const iso = toIsoDate(cursor);
+    if (checkedSet.has(iso)) {
       current += 1;
       if (current > best) best = current;
-    } else if (diffDays > 1) {
-      current = 1;
+    } else if (isHabitScheduledOnDate(habit, iso)) {
+      current = 0;
     }
+    cursor.setDate(cursor.getDate() + 1);
   }
-  return best;
+  return Math.max(best, 1);
 }
 
 export function computeHabitAnalytics(
@@ -414,36 +672,52 @@ export function computeHabitAnalytics(
 
   const totalCheckIns = habits.reduce((acc, h) => acc + h.checkedDates.length, 0);
   const currentBestStreak = habits.reduce(
-    (max, h) => Math.max(max, computeGoalHabitStreak(h.checkedDates)),
+    (max, h) => Math.max(max, computeGoalHabitStreak(h.checkedDates, h)),
     0
   );
   const bestLongestStreak = habits.reduce(
-    (max, h) => Math.max(max, computeLongestHabitStreak(h.checkedDates)),
+    (max, h) => Math.max(max, computeLongestHabitStreak(h.checkedDates, h)),
     0
   );
 
   let checks7 = 0;
+  let due7 = 0;
   let checks30 = 0;
+  let due30 = 0;
   let topHabit: { title: string; count30: number; pct30: number } | null = null;
 
   for (const h of habits) {
     const c7 = h.checkedDates.filter((d) => last7Set.has(d)).length;
     const c30 = h.checkedDates.filter((d) => last30Set.has(d)).length;
+    const d7 =
+      h.frequency === 'weekly'
+        ? 1
+        : Math.max(c7, last7.filter((d) => isHabitScheduledOnDate(h, d.iso)).length);
+    const d30 =
+      h.frequency === 'weekly'
+        ? 4
+        : Math.max(c30, last30.filter((d) => isHabitScheduledOnDate(h, d.iso)).length);
     checks7 += c7;
+    due7 += d7;
     checks30 += c30;
-    const pct30 = Math.round((c30 / 30) * 100);
+    due30 += d30;
+    const pct30 = d30 > 0 ? Math.min(100, Math.round((c30 / d30) * 100)) : 0;
     if (!topHabit || c30 > topHabit.count30) {
       topHabit = { title: h.title, count30: c30, pct30 };
     }
   }
 
-  const rate7Days = habits.length > 0 ? Math.round((checks7 / (habits.length * 7)) * 100) : 0;
-  const rate30Days = habits.length > 0 ? Math.round((checks30 / (habits.length * 30)) * 100) : 0;
+  const rate7Days = due7 > 0 ? Math.min(100, Math.round((checks7 / due7) * 100)) : 0;
+  const rate30Days = due30 > 0 ? Math.min(100, Math.round((checks30 / due30) * 100)) : 0;
 
   const daily7 = last7.map((d) => {
+    const scheduledCount = habits.filter(
+      (h) => isHabitScheduledOnDate(h, d.iso) || h.checkedDates.includes(d.iso)
+    ).length;
     const doneCount = habits.filter((h) => h.checkedDates.includes(d.iso)).length;
-    const pct = habits.length > 0 ? Math.round((doneCount / habits.length) * 100) : 0;
-    return { ...d, doneCount, totalCount: habits.length, pct };
+    const denom = Math.max(scheduledCount, doneCount);
+    const pct = denom > 0 ? Math.min(100, Math.round((doneCount / denom) * 100)) : 0;
+    return { ...d, doneCount, totalCount: denom || habits.length, pct };
   });
 
   const byTimeOfDay = (['morning', 'afternoon', 'evening', 'anytime'] as HabitTimeOfDay[]).map(

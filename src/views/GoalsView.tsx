@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   Award,
+  Calendar as CalendarIcon,
+  CalendarPlus,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -11,6 +13,7 @@ import {
   Flame,
   Link2,
   ListChecks,
+  Maximize2,
   Minus,
   Pencil,
   Plus,
@@ -25,12 +28,22 @@ import {
   GOAL_STATUS_LABELS,
 } from '../lib/constants';
 import { CategorySelect } from '../components/CategorySelect';
+import { loadGoalSessions } from '../components/GoalFocusTimer';
 import { getGoalHabitIconComponent, IconPicker } from '../components/IconPicker';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
+import { SpiritualCalendarView } from '../components/SpiritualCalendarView';
 import { loadArticles } from '../lib/articles';
 import { useSectionCategories } from '../lib/customCategories';
 import { useBackOverlay } from '../lib/backNavigation';
 import { loadBibleStudies } from '../lib/bibleStudies';
 import { EXTRAS_UPDATED_EVENT } from '../lib/extrasEvents';
+import {
+  deleteGoogleCalendarEvent,
+  downloadGoalIcs,
+  downloadHabitIcs,
+  upsertGoalCalendarEvent,
+} from '../lib/googleCalendar';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import {
   DEFAULT_GOAL_UNITS,
   GOAL_RESOURCE_TYPE_LABELS,
@@ -113,12 +126,19 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     restoreDefaultUnits: restoreDefaultGoalUnits,
   } = useSectionUnits('goals', DEFAULT_GOAL_UNITS);
 
+  const [mainTab, setMainTab] = useState<'list' | 'calendar'>('list');
   const [statusFilter, setStatusFilter] = useState<'all' | GoalStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<SpiritualGoal | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [printGoalDoc, setPrintGoalDoc] = useState<ExportableNoteDocument | null>(null);
+  const [gcalConfirm, setGcalConfirm] = useState<
+    | { mode: 'update'; payload: Omit<SpiritualGoal, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>; existingId: string; eventId: string }
+    | { mode: 'delete'; goal: SpiritualGoal }
+    | null
+  >(null);
 
   const [goalLinks, setGoalLinks] = useState<GoalLinksMap>(() => loadGoalLinks());
   const [actionPlans, setActionPlans] = useState<GoalActionPlansMap>(() => loadGoalActionPlans());
@@ -146,6 +166,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
 
   useBackOverlay('goals-form', showForm, 55, () => setShowForm(false));
   useBackOverlay('goals-linker', linkingGoal !== null, 60, () => setLinkingGoal(null));
+  useBackOverlay('goals-gcal-confirm', gcalConfirm !== null, 70, () => setGcalConfirm(null));
 
   // Form states
   const [title, setTitle] = useState('');
@@ -155,9 +176,11 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
   const [targetValue, setTargetValue] = useState(30);
   const [currentValue, setCurrentValue] = useState(0);
   const [unit, setUnit] = useState(DEFAULT_GOAL_UNITS[0]);
+  const [startDate, setStartDate] = useState('');
   const [deadline, setDeadline] = useState('');
   const [reminderTime, setReminderTime] = useState('');
   const [status, setStatus] = useState<GoalStatus>('active');
+  const [googleCalendarEnabled, setGoogleCalendarEnabled] = useState(false);
 
   // Plan details directly inside form
   const [draftWhy, setDraftWhy] = useState('');
@@ -264,15 +287,18 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     setTargetValue(30);
     setCurrentValue(0);
     setUnit(goalUnits[0] || 'étapes');
+    setStartDate(new Date().toISOString().slice(0, 10));
     setDeadline('');
     setReminderTime('');
     setStatus('active');
+    setGoogleCalendarEnabled(false);
     setDraftWhy('');
     setDraftHow('');
     setDraftObstacles('');
     setDraftAccountability('');
     setDraftReward('');
     setFormError(null);
+    setMainTab('list');
     setShowForm(true);
   };
 
@@ -286,45 +312,63 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
     setTargetValue(g.targetValue);
     setCurrentValue(g.currentValue);
     setUnit(g.unit || goalUnits[0] || 'étapes');
+    setStartDate(g.startDate || '');
     setDeadline(g.deadline || '');
     setReminderTime(g.reminderTime || '');
     setStatus(g.status);
+    setGoogleCalendarEnabled(Boolean(g.googleCalendarEnabled));
     setDraftWhy(existingPlan.why || '');
     setDraftHow(existingPlan.how || '');
     setDraftObstacles(existingPlan.obstacles || '');
     setDraftAccountability(existingPlan.accountability || '');
     setDraftReward(existingPlan.reward || '');
     setFormError(null);
+    setMainTab('list');
     setShowForm(true);
   };
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!title.trim()) {
-      setFormError('Veuillez saisir un titre pour votre objectif.');
-      return;
-    }
-    if (targetValue < 1) {
-      setFormError('La cible doit être supérieure ou égale à 1.');
-      return;
-    }
+  const finalizeGoalSave = async (
+    payload: Omit<SpiritualGoal, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    existingId: string | undefined,
+    syncAction: 'none' | 'upsert' | 'delete'
+  ) => {
     setSaving(true);
     setFormError(null);
     try {
-      const nextStatus: GoalStatus = currentValue >= targetValue ? 'completed' : status;
+      let nextEventId = payload.googleCalendarEventId;
+      let nextGcalEnabled = payload.googleCalendarEnabled;
+      if (syncAction === 'upsert') {
+        try {
+          nextEventId = await upsertGoalCalendarEvent({
+            ...payload,
+            id: existingId || 'goal_temp',
+            ownerId: 'local',
+          });
+          nextGcalEnabled = true;
+        } catch (err) {
+          showToast(
+            err instanceof Error
+              ? `${err.message} Téléchargement .ics conseillé hors ligne.`
+              : 'Synchronisation Google Calendar impossible pour le moment.'
+          );
+        }
+      } else if (syncAction === 'delete' && payload.googleCalendarEventId) {
+        try {
+          await deleteGoogleCalendarEvent(payload.googleCalendarEventId);
+        } catch {
+          // ignore remote failure
+        }
+        nextEventId = undefined;
+        nextGcalEnabled = false;
+      }
+
       const savedId = await saveGoal(
         {
-          title: title.trim(),
-          category,
-          description: description.trim(),
-          targetValue: Number(targetValue),
-          currentValue: Number(currentValue),
-          unit: getGoalUnitLabel(unit.trim()) || unit.trim(),
-          deadline,
-          reminderTime,
-          status: nextStatus,
+          ...payload,
+          googleCalendarEnabled: nextGcalEnabled,
+          googleCalendarEventId: nextEventId,
         },
-        editing?.id
+        existingId
       );
       if (savedId) {
         updatePlan(savedId, (curr) => ({
@@ -338,12 +382,102 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
         }));
       }
       setShowForm(false);
-      showToast(editing ? 'Objectif mis à jour.' : 'Nouvel objectif créé.');
+      showToast(existingId ? 'Objectif mis à jour.' : 'Nouvel objectif créé.');
     } catch {
       setFormError('Erreur lors de l’enregistrement. Veuillez réessayer.');
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setFormError('Veuillez saisir un titre pour votre objectif.');
+      return;
+    }
+    if (targetValue < 1) {
+      setFormError('La cible doit être supérieure ou égale à 1.');
+      return;
+    }
+    if (startDate && deadline && deadline < startDate) {
+      setFormError('L’échéance doit être postérieure ou égale à la date de début.');
+      return;
+    }
+    const nextStatus: GoalStatus = currentValue >= targetValue ? 'completed' : status;
+    const payload: Omit<SpiritualGoal, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'> = {
+      title: title.trim(),
+      category,
+      description: description.trim(),
+      targetValue: Number(targetValue),
+      currentValue: Number(currentValue),
+      unit: getGoalUnitLabel(unit.trim()) || unit.trim(),
+      startDate,
+      deadline,
+      reminderTime,
+      status: nextStatus,
+      googleCalendarEnabled,
+      googleCalendarEventId: editing?.googleCalendarEventId,
+    };
+
+    if (editing?.googleCalendarEventId) {
+      setGcalConfirm({
+        mode: 'update',
+        payload,
+        existingId: editing.id,
+        eventId: editing.googleCalendarEventId,
+      });
+      return;
+    }
+
+    await finalizeGoalSave(
+      payload,
+      editing?.id,
+      googleCalendarEnabled ? 'upsert' : 'none'
+    );
+  };
+
+  const handleRequestDeleteGoal = async (goal: SpiritualGoal) => {
+    if (goal.googleCalendarEventId) {
+      setGcalConfirm({ mode: 'delete', goal });
+      return;
+    }
+    await removeGoal(goal.id);
+    showToast('Objectif supprimé.');
+  };
+
+  const openPrintGoal = (goal: SpiritualGoal) => {
+    const plan: GoalActionPlan = actionPlans[goal.id] || { tasks: [] };
+    const pct = Math.min(100, Math.round((goal.currentValue / Math.max(1, goal.targetValue)) * 100));
+    const doc: ExportableNoteDocument = {
+      title: goal.title,
+      categoryLabel: `${getGoalCategoryLabel(goal.category, GOAL_CATEGORIES)} · ${GOAL_STATUS_LABELS[goal.status]}`,
+      subtitle: `${goal.currentValue} / ${goal.targetValue} ${goal.unit || ''} (${pct}%)`,
+      metadata: [
+        ...(goal.startDate ? [{ label: 'Début', value: formatFrenchDate(goal.startDate) }] : []),
+        ...(goal.deadline ? [{ label: 'Échéance', value: formatFrenchDate(goal.deadline) }] : []),
+        ...(goal.reminderTime ? [{ label: 'Rappel', value: goal.reminderTime }] : []),
+      ],
+      sections: [
+        ...(goal.description ? [{ heading: 'Résultat attendu', content: goal.description }] : []),
+        ...(plan.why ? [{ heading: 'Pourquoi ? (Motivation)', content: plan.why }] : []),
+        ...(plan.how ? [{ heading: 'Comment ? (Stratégie)', content: plan.how }] : []),
+        ...(plan.obstacles ? [{ heading: 'Obstacles & solutions', content: plan.obstacles }] : []),
+        ...(plan.accountability ? [{ heading: 'Soutien & redevabilité', content: plan.accountability }] : []),
+        ...(plan.reward ? [{ heading: 'Récompense', content: plan.reward }] : []),
+        ...(plan.tasks.length > 0
+          ? [
+              {
+                heading: `Étapes & tâches (${plan.tasks.filter((t) => t.done).length}/${plan.tasks.length})`,
+                content: plan.tasks
+                  .map((t) => `- [${t.done ? 'x' : ' '}] ${t.title} (${PRIORITY_LABELS[t.priority]})`)
+                  .join('\n'),
+              },
+            ]
+          : []),
+      ],
+    };
+    setPrintGoalDoc(doc);
   };
 
   const availableResources = useMemo<GoalLinkedResource[]>(() => {
@@ -621,39 +755,84 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-[#E4DFD6] pb-4 dark:border-[#2A2F38]">
-        <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-[#E4DFD6] bg-[#F0ECE4] p-1 dark:border-[#2A2F38] dark:bg-[#191C21]">
-          {(['all', 'active', 'completed', 'paused'] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              onClick={() => setStatusFilter(s)}
-              className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                statusFilter === s
-                  ? 'bg-white text-[#1C1917] dark:bg-[#252A33] dark:text-[#F2EFEA]'
-                  : 'text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]'
-              }`}
-            >
-              {s === 'all' ? 'Tous' : GOAL_STATUS_LABELS[s]}
-            </button>
-          ))}
+      {/* Main Tabs: Mes Objectifs / Calendrier */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4DFD6] pb-4 dark:border-[#2A2F38]">
+        <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-surface-muted)] p-1">
+          <button
+            type="button"
+            onClick={() => setMainTab('list')}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              mainTab === 'list'
+                ? 'bg-[var(--app-surface)] text-[var(--app-ink)] shadow-xs'
+                : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+            }`}
+          >
+            <Target className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+            Mes objectifs ({goals.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainTab('calendar')}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              mainTab === 'calendar'
+                ? 'bg-[var(--app-surface)] text-[var(--app-accent)] shadow-xs'
+                : 'text-[var(--app-ink-muted)] hover:text-[var(--app-ink)]'
+            }`}
+          >
+            <CalendarIcon className="h-3.5 w-3.5 text-[var(--app-gold)]" />
+            Calendrier
+          </button>
         </div>
 
-        <select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          aria-label="Filtrer par catégorie"
-          className="max-w-full rounded-lg border border-[#E4DFD6] bg-white px-3 py-2 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
-        >
-          <option value="all">Toutes les catégories</option>
-          {goalCategories.map((k) => (
-            <option key={k} value={k}>
-              {getGoalCategoryLabel(k, GOAL_CATEGORIES)}
-            </option>
-          ))}
-        </select>
+        {mainTab === 'list' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-[#E4DFD6] bg-[#F0ECE4] p-1 dark:border-[#2A2F38] dark:bg-[#191C21]">
+              {(['all', 'active', 'completed', 'paused'] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setStatusFilter(s)}
+                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    statusFilter === s
+                      ? 'bg-white text-[#1C1917] dark:bg-[#252A33] dark:text-[#F2EFEA]'
+                      : 'text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]'
+                  }`}
+                >
+                  {s === 'all' ? 'Tous' : GOAL_STATUS_LABELS[s]}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              aria-label="Filtrer par catégorie"
+              className="max-w-full rounded-lg border border-[#E4DFD6] bg-white px-3 py-2 text-xs text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#191C21] dark:text-[#F2EFEA]"
+            >
+              <option value="all">Toutes les catégories</option>
+              {goalCategories.map((k) => (
+                <option key={k} value={k}>
+                  {getGoalCategoryLabel(k, GOAL_CATEGORIES)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
+
+      {mainTab === 'calendar' && (
+        <SpiritualCalendarView
+          goals={goals}
+          habits={habits}
+          sessions={loadGoalSessions()}
+          goalActionPlans={actionPlans}
+          initialFilter="goals"
+          onAdvanceGoal={updateGoalProgress}
+          onEditGoal={openEdit}
+          onDownloadGoalIcs={downloadGoalIcs}
+          onDownloadHabitIcs={downloadHabitIcs}
+        />
+      )}
 
       {/* Add / Edit Goal Form — strictly overflow-safe on small screens */}
       {showForm && (
@@ -800,28 +979,90 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
               />
             </div>
 
-            <div className="min-w-0">
-              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                Échéance
-              </label>
-              <input
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-              />
+            <div className="grid min-w-0 gap-3 sm:col-span-2 sm:grid-cols-3">
+              <div className="min-w-0">
+                <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Date de début
+                </label>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Échéance
+                </label>
+                <input
+                  type="date"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                  className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
+                  Heure de rappel
+                </label>
+                <input
+                  type="time"
+                  value={reminderTime}
+                  onChange={(e) => setReminderTime(e.target.value)}
+                  className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
+                />
+              </div>
             </div>
 
-            <div className="min-w-0">
-              <label className="mb-1.5 block text-xs font-medium text-[#57534E] dark:text-[#A6A29A]">
-                Heure de rappel
-              </label>
-              <input
-                type="time"
-                value={reminderTime}
-                onChange={(e) => setReminderTime(e.target.value)}
-                className="w-full min-w-0 max-w-full rounded-lg border border-[#E4DFD6] bg-[#FBF9F5] px-3 py-2.5 text-sm text-[#1C1917] dark:border-[#2A2F38] dark:bg-[#111316] dark:text-[#F2EFEA]"
-              />
+            <div className="min-w-0 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3.5 sm:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--app-ink)]">
+                    <CalendarPlus className="h-4 w-4 text-[var(--app-accent)]" />
+                    Ajouter au calendrier Google
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--app-ink-muted)]">
+                    Optionnel : synchronisez la période de l’objectif ou téléchargez le fichier .ics.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {editing && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadGoalIcs({
+                          ...editing,
+                          title: title.trim() || editing.title,
+                          startDate,
+                          deadline,
+                          reminderTime,
+                        })
+                      }
+                      className="cursor-pointer rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                    >
+                      Export .ics
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={googleCalendarEnabled}
+                    onClick={() => setGoogleCalendarEnabled((v) => !v)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      googleCalendarEnabled ? 'bg-blue-600' : 'bg-[var(--app-border-strong)]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        googleCalendarEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
             </div>
 
             {/* Key details to achieve the goal */}
@@ -919,7 +1160,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
         </form>
       )}
 
-      {filtered.length === 0 ? (
+      {mainTab === 'list' && filtered.length === 0 ? (
         <div className="rounded-xl border border-[#E4DFD6] bg-white p-12 text-center dark:border-[#2A2F38] dark:bg-[#191C21]">
           <h3 className="mb-2 font-serif text-2xl text-[#1C1917] dark:text-[#F2EFEA]">
             Définissez vos objectifs
@@ -935,7 +1176,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
             Créer mon premier objectif
           </button>
         </div>
-      ) : (
+      ) : mainTab === 'list' ? (
         <div className="grid min-w-0 gap-4 md:grid-cols-2">
           {filtered.map((goal) => {
             const pct = Math.min(100, Math.round((goal.currentValue / goal.targetValue) * 100));
@@ -978,6 +1219,24 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
+                        onClick={() => openPrintGoal(goal)}
+                        aria-label="Plein écran / Imprimer"
+                        title="Plein écran / Export PDF ou PNG"
+                        className="cursor-pointer p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A]"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadGoalIcs(goal)}
+                        aria-label="Exporter au calendrier (.ics)"
+                        title="Exporter au calendrier (.ics)"
+                        className="cursor-pointer p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A]"
+                      >
+                        <CalendarPlus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEdit(goal)}
                         aria-label="Modifier"
                         className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#1C1917] dark:text-[#A6A29A] dark:hover:text-[#F2EFEA]"
@@ -986,10 +1245,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
                       </button>
                       <button
                         type="button"
-                        onClick={async () => {
-                          await removeGoal(goal.id);
-                          showToast('Objectif supprimé.');
-                        }}
+                        onClick={() => void handleRequestDeleteGoal(goal)}
                         aria-label="Supprimer"
                         className="cursor-pointer p-1.5 text-[#57534E] hover:text-[#B91C1C] dark:text-[#A6A29A] dark:hover:text-[#F87171]"
                       >
@@ -1029,11 +1285,16 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
                     </div>
                   )}
 
-                  {(goal.deadline || goal.reminderTime) && (
-                    <p className="text-xs tabular-nums text-[var(--app-ink-muted)]">
-                      {goal.deadline ? `Échéance : ${formatFrenchDate(goal.deadline)}` : ''}
-                      {goal.deadline && goal.reminderTime ? ' · ' : ''}
-                      {goal.reminderTime ? `Rappel à ${goal.reminderTime}` : ''}
+                  {(goal.startDate || goal.deadline || goal.reminderTime || goal.googleCalendarEnabled) && (
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-[var(--app-ink-muted)]">
+                      {goal.startDate && <span>Début : {formatFrenchDate(goal.startDate)}</span>}
+                      {goal.deadline && <span>· Échéance : {formatFrenchDate(goal.deadline)}</span>}
+                      {goal.reminderTime && <span>· Rappel à {goal.reminderTime}</span>}
+                      {goal.googleCalendarEnabled && (
+                        <span className="inline-flex items-center gap-1 rounded bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:text-blue-300">
+                          Google Calendar
+                        </span>
+                      )}
                     </p>
                   )}
 
@@ -1390,7 +1651,7 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {/* Cross-Section Resource Linker Modal */}
       {linkingGoal && (
@@ -1525,6 +1786,111 @@ export function GoalsView({ onNavigate }: GoalsViewProps) {
           </div>
         </div>
       )}
+
+      {/* Explicit Confirmation Modal before updating/deleting existing Google Calendar event */}
+      {gcalConfirm && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setGcalConfirm(null)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-2xl border border-[var(--app-border)] bg-[var(--app-surface)] p-5 text-[var(--app-ink)] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="font-serif text-xl font-semibold">
+              {gcalConfirm.mode === 'delete'
+                ? 'Supprimer de Google Calendar ?'
+                : 'Mettre à jour dans Google Calendar ?'}
+            </h3>
+            <p className="text-xs leading-relaxed text-[var(--app-ink-muted)]">
+              {gcalConfirm.mode === 'delete'
+                ? `L’objectif « ${gcalConfirm.goal.title} » est lié à un événement Google Calendar. Souhaitez-vous aussi supprimer l’événement dans Google Calendar ?`
+                : 'Cet objectif est déjà synchronisé avec Google Calendar. Confirmez-vous la mise à jour de l’événement Google Calendar ?'}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setGcalConfirm(null)}
+                className="cursor-pointer rounded-lg border border-[var(--app-border)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink-muted)]"
+              >
+                Annuler
+              </button>
+              {gcalConfirm.mode === 'update' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ctx = gcalConfirm;
+                      setGcalConfirm(null);
+                      await finalizeGoalSave(ctx.payload, ctx.existingId, 'none');
+                    }}
+                    className="cursor-pointer rounded-lg border border-[var(--app-border)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)]"
+                  >
+                    App uniquement
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ctx = gcalConfirm;
+                      setGcalConfirm(null);
+                      await finalizeGoalSave(
+                        ctx.payload,
+                        ctx.existingId,
+                        ctx.payload.googleCalendarEnabled ? 'upsert' : 'delete'
+                      );
+                    }}
+                    className="app-accent-btn cursor-pointer rounded-lg px-4 py-2 text-xs font-semibold"
+                  >
+                    Confirmer Google Calendar
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const g = gcalConfirm.goal;
+                      setGcalConfirm(null);
+                      await removeGoal(g.id);
+                      showToast('Objectif supprimé localement.');
+                    }}
+                    className="cursor-pointer rounded-lg border border-[var(--app-border)] px-3.5 py-2 text-xs font-medium text-[var(--app-ink)]"
+                  >
+                    App uniquement
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const g = gcalConfirm.goal;
+                      setGcalConfirm(null);
+                      if (g.googleCalendarEventId) {
+                        try {
+                          await deleteGoogleCalendarEvent(g.googleCalendarEventId);
+                        } catch {
+                          // ignore remote error
+                        }
+                      }
+                      await removeGoal(g.id);
+                      showToast('Objectif et événement Google Calendar supprimés.');
+                    }}
+                    className="cursor-pointer rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Supprimer partout
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <NoteFullscreenPrintModal
+        open={printGoalDoc !== null}
+        doc={printGoalDoc}
+        onClose={() => setPrintGoalDoc(null)}
+      />
     </div>
   );
 }

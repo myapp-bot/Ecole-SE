@@ -14,6 +14,7 @@ import {
   Layers,
   Link2,
   Loader2,
+  Maximize2,
   Mic,
   Plus,
   Search,
@@ -31,6 +32,7 @@ import {
   TypographyPopoverButton,
 } from '../components/FormattedNoteToolbar';
 import { MarkdownText } from '../components/MarkdownText';
+import { NoteFullscreenPrintModal } from '../components/NoteFullscreenPrintModal';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useBackOverlay } from '../lib/backNavigation';
@@ -61,6 +63,8 @@ import {
   type MySwordDictEntry,
   type MySwordModuleMeta,
 } from '../lib/mysword';
+import { formatVerseInsertSnippet } from '../lib/handoff';
+import type { ExportableNoteDocument } from '../lib/noteExport';
 import { loadAllStrongsEntries, searchStrongsEntries } from '../lib/strongs';
 import type { ParsedBibleData, StrongLexiconEntry, VerseHandoff } from '../lib/types';
 
@@ -118,13 +122,53 @@ export function BibleStudiesView({
   const [statusFilter, setStatusFilter] = useState<'all' | BibleStudyStatus>('all');
   const [workspaceTab, setWorkspaceTab] = useState<StudyWorkspaceTab>('inductive');
 
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerTarget, setPickerTarget] = useState<
+    'header' | 'observation' | 'interpretation' | 'application' | 'prayer' | 'freeNotes' | null
+  >(null);
+  const [printStudyOpen, setPrintStudyOpen] = useState(false);
 
-  useBackOverlay('studies-verse-picker', pickerOpen, 80, () => setPickerOpen(false));
+  useBackOverlay('studies-verse-picker', pickerTarget !== null, 80, () => setPickerTarget(null));
   useBackOverlay('studies-mobile-detail', mobileShowDetail, 45, () => setMobileShowDetail(false));
   const [tagDraft, setTagDraft] = useState('');
   const [notesPreview, setNotesPreview] = useState(false);
+  const [fieldPreviews, setFieldPreviews] = useState<Record<string, boolean>>({});
   const freeNotesRef = useRef<HTMLTextAreaElement | null>(null);
+  const observationRef = useRef<HTMLTextAreaElement | null>(null);
+  const interpretationRef = useRef<HTMLTextAreaElement | null>(null);
+  const applicationRef = useRef<HTMLTextAreaElement | null>(null);
+  const prayerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const toggleFieldPreview = (key: string) =>
+    setFieldPreviews((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const insertSnippetIntoField = (
+    field: 'observation' | 'interpretation' | 'application' | 'prayer' | 'freeNotes',
+    snippet: string
+  ) => {
+    if (!selectedStudy || !snippet) return;
+    const refMap = {
+      observation: observationRef,
+      interpretation: interpretationRef,
+      application: applicationRef,
+      prayer: prayerRef,
+      freeNotes: freeNotesRef,
+    };
+    const current = selectedStudy[field] || '';
+    const el = refMap[field].current;
+    if (el && typeof el.selectionStart === 'number') {
+      const s = el.selectionStart;
+      const e = el.selectionEnd ?? s;
+      const before = current.slice(0, s);
+      const after = current.slice(e);
+      const sepBefore = before && !before.endsWith('\n') && !before.endsWith(' ') ? '\n' : '';
+      const sepAfter = after && !after.startsWith('\n') && !after.startsWith(' ') ? '\n' : '';
+      updateSelected({ [field]: `${before}${sepBefore}${snippet}${sepAfter}${after}` });
+    } else {
+      const sep = current && !current.endsWith('\n') ? '\n\n' : '';
+      updateSelected({ [field]: `${current}${sep}${snippet}` });
+    }
+    showToast('Verset cliquable inséré.');
+  };
 
   // Offline Bible data for verse text lookup & enriched cross-references
   const [primaryBible, setPrimaryBible] = useState<ParsedBibleData | null>(null);
@@ -993,6 +1037,15 @@ export function BibleStudiesView({
                   </button>
                   <button
                     type="button"
+                    onClick={() => setPrintStudyOpen(true)}
+                    title="Visualisation plein écran / Impression PDF / Image"
+                    className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5 text-[var(--app-accent)]" />
+                    <span className="hidden sm:inline">Plein écran / PDF</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleExportMd}
                     className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-ink)] hover:border-[var(--app-accent)]"
                   >
@@ -1047,7 +1100,7 @@ export function BibleStudiesView({
                       />
                       <button
                         type="button"
-                        onClick={() => setPickerOpen(true)}
+                        onClick={() => setPickerTarget('header')}
                         title={t.bibleStudies.pickVerse}
                         className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1 rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] px-3 text-xs font-medium text-[var(--app-accent)] hover:border-[var(--app-accent)]"
                       >
@@ -1183,54 +1236,69 @@ export function BibleStudiesView({
               {workspaceTab === 'inductive' && (
                 <div className="space-y-4">
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-[var(--app-ink)]">
-                        {t.bibleStudies.observationLabel}
-                      </label>
-                      <textarea
-                        rows={5}
-                        value={selectedStudy.observation}
-                        onChange={(e) => updateSelected({ observation: e.target.value })}
-                        placeholder={t.bibleStudies.observationPlaceholder}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-[var(--app-ink)]">
-                        {t.bibleStudies.interpretationLabel}
-                      </label>
-                      <textarea
-                        rows={5}
-                        value={selectedStudy.interpretation}
-                        onChange={(e) => updateSelected({ interpretation: e.target.value })}
-                        placeholder={t.bibleStudies.interpretationPlaceholder}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-[var(--app-ink)]">
-                        {t.bibleStudies.applicationLabel}
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={selectedStudy.application}
-                        onChange={(e) => updateSelected({ application: e.target.value })}
-                        placeholder={t.bibleStudies.applicationPlaceholder}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-semibold text-[var(--app-ink)]">
-                        {t.bibleStudies.prayerLabel}
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={selectedStudy.prayer}
-                        onChange={(e) => updateSelected({ prayer: e.target.value })}
-                        placeholder={t.bibleStudies.prayerPlaceholder}
-                        className="w-full rounded-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
-                      />
-                    </div>
+                    {(
+                      [
+                        {
+                          key: 'observation' as const,
+                          label: t.bibleStudies.observationLabel,
+                          placeholder: t.bibleStudies.observationPlaceholder,
+                          rows: 5,
+                          ref: observationRef,
+                        },
+                        {
+                          key: 'interpretation' as const,
+                          label: t.bibleStudies.interpretationLabel,
+                          placeholder: t.bibleStudies.interpretationPlaceholder,
+                          rows: 5,
+                          ref: interpretationRef,
+                        },
+                        {
+                          key: 'application' as const,
+                          label: t.bibleStudies.applicationLabel,
+                          placeholder: t.bibleStudies.applicationPlaceholder,
+                          rows: 4,
+                          ref: applicationRef,
+                        },
+                        {
+                          key: 'prayer' as const,
+                          label: t.bibleStudies.prayerLabel,
+                          placeholder: t.bibleStudies.prayerPlaceholder,
+                          rows: 4,
+                          ref: prayerRef,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <div key={f.key} className="space-y-1">
+                        <label className="text-xs font-semibold text-[var(--app-ink)]">
+                          {f.label}
+                        </label>
+                        <div>
+                          <FormattedNoteToolbar
+                            compact
+                            value={selectedStudy[f.key]}
+                            onChange={(val) => updateSelected({ [f.key]: val })}
+                            textareaRef={f.ref}
+                            previewMode={Boolean(fieldPreviews[f.key])}
+                            onTogglePreview={() => toggleFieldPreview(f.key)}
+                            onInsertVerse={() => setPickerTarget(f.key)}
+                          />
+                          {fieldPreviews[f.key] ? (
+                            <div className="min-h-[100px] rounded-b-xl border border-t-0 border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs">
+                              <MarkdownText text={selectedStudy[f.key]} />
+                            </div>
+                          ) : (
+                            <textarea
+                              ref={f.ref}
+                              rows={f.rows}
+                              value={selectedStudy[f.key]}
+                              onChange={(e) => updateSelected({ [f.key]: e.target.value })}
+                              placeholder={f.placeholder}
+                              className="w-full rounded-b-xl border border-t-0 border-[var(--app-border)] bg-[var(--app-bg)] p-3 text-xs leading-relaxed text-[var(--app-ink)] focus:border-[var(--app-accent)] focus:outline-none"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
 
                   {/* Rich Free Notes with Markdown Toolbar */}
@@ -1248,7 +1316,7 @@ export function BibleStudiesView({
                       textareaRef={freeNotesRef}
                       previewMode={notesPreview}
                       onTogglePreview={() => setNotesPreview((v) => !v)}
-                      onInsertVerse={() => setPickerOpen(true)}
+                      onInsertVerse={() => setPickerTarget('freeNotes')}
                     />
                     {notesPreview ? (
                       <div className="min-h-[120px] rounded-b-xl border border-[var(--app-border)] bg-[var(--app-bg)] p-4">
@@ -1740,11 +1808,16 @@ export function BibleStudiesView({
       </div>
 
       <BibleVersePickerModal
-        open={pickerOpen}
-        onClose={() => setPickerOpen(false)}
+        open={pickerTarget !== null}
+        onClose={() => setPickerTarget(null)}
         allowRange
         onSelect={(handoff) => {
           if (!selectedStudy) return;
+          if (pickerTarget && pickerTarget !== 'header') {
+            insertSnippetIntoField(pickerTarget, formatVerseInsertSnippet(handoff));
+            setPickerTarget(null);
+            return;
+          }
           const parsedRef = parseBibleReferenceString(handoff.reference);
           updateSelected({
             reference: handoff.reference,
@@ -1755,7 +1828,52 @@ export function BibleStudiesView({
             verseEnd: handoff.verseEnd ?? parsedRef?.verseEnd,
             title: selectedStudy.title.trim() || handoff.reference,
           });
+          setPickerTarget(null);
         }}
+      />
+
+      <NoteFullscreenPrintModal
+        open={printStudyOpen && Boolean(selectedStudy)}
+        onClose={() => setPrintStudyOpen(false)}
+        doc={
+          selectedStudy
+            ? {
+                title: selectedStudy.title || selectedStudy.reference || 'Étude biblique',
+                subtitle: selectedStudy.theme || 'Carnet d’étude inductive',
+                categoryLabel: 'Étude biblique',
+                dateLabel:
+                  typeof (selectedStudy.updatedAt || selectedStudy.createdAt) === 'string'
+                    ? String(selectedStudy.updatedAt || selectedStudy.createdAt).slice(0, 10)
+                    : undefined,
+                metadata: [
+                  ...(selectedStudy.reference ? [{ label: 'Référence', value: selectedStudy.reference }] : []),
+                  ...(selectedStudy.tags && selectedStudy.tags.length > 0
+                    ? [{ label: 'Mots-clés', value: selectedStudy.tags.join(', ') }]
+                    : []),
+                ],
+                sections: [
+                  ...(selectedStudy.passageText
+                    ? [{ heading: 'Passage biblique', content: selectedStudy.passageText, isQuote: true }]
+                    : []),
+                  ...(selectedStudy.observation
+                    ? [{ heading: t.bibleStudies.observationLabel, content: selectedStudy.observation }]
+                    : []),
+                  ...(selectedStudy.interpretation
+                    ? [{ heading: t.bibleStudies.interpretationLabel, content: selectedStudy.interpretation }]
+                    : []),
+                  ...(selectedStudy.application
+                    ? [{ heading: t.bibleStudies.applicationLabel, content: selectedStudy.application }]
+                    : []),
+                  ...(selectedStudy.prayer
+                    ? [{ heading: t.bibleStudies.prayerLabel, content: selectedStudy.prayer }]
+                    : []),
+                  ...(selectedStudy.freeNotes
+                    ? [{ heading: t.bibleStudies.notesLabel, content: selectedStudy.freeNotes }]
+                    : []),
+                ],
+              }
+            : null
+        }
       />
     </div>
   );

@@ -1,6 +1,8 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { ChevronLeft, ChevronRight, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { NoteFullscreenPrintModal } from '../../components/NoteFullscreenPrintModal';
 import { computeGratitudeStreak, formatFrenchDate, todayIso } from '../../lib/constants';
+import type { ExportableNoteDocument } from '../../lib/noteExport';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import type { GratitudeEntry } from '../../lib/types';
 
@@ -11,6 +13,7 @@ export function GratitudeTab() {
   const [editing, setEditing] = useState<GratitudeEntry | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
 
   const [calMonth, setCalMonth] = useState(() => {
     const d = new Date();
@@ -390,6 +393,34 @@ export function GratitudeTab() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        onClick={() =>
+                          setPrintDoc({
+                            title: `Gratitude · ${formatFrenchDate(entry.date)}`,
+                            subtitle: 'Journal de gratitude',
+                            categoryLabel: 'Gratitude',
+                            dateLabel: formatFrenchDate(entry.date),
+                            sections: [
+                              { heading: 'Reconnaissances', content: entry.thanks },
+                              ...(entry.blessings
+                                ? [{ heading: 'Bénédictions', content: entry.blessings }]
+                                : []),
+                              ...(entry.positiveEvents
+                                ? [{ heading: 'Événements positifs', content: entry.positiveEvents }]
+                                : []),
+                              ...(entry.answeredPrayers
+                                ? [{ heading: 'Prières exaucées', content: entry.answeredPrayers }]
+                                : []),
+                            ],
+                          })
+                        }
+                        aria-label="Plein écran / PDF / Image"
+                        title="Plein écran / PDF / Image"
+                        className="p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A] cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openEdit(entry)}
                         aria-label="Modifier"
                         className="p-1.5 text-[#57534E] dark:text-[#A6A29A] cursor-pointer"
@@ -450,6 +481,11 @@ export function GratitudeTab() {
           )}
         </div>
       </div>
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
+      />
     </div>
   );
 }

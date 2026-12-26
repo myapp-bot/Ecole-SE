@@ -100,14 +100,20 @@ export function formatClickableBibleRef(
   reference: string,
   bookNumber?: number,
   chapter?: number,
-  verseStart?: number
+  verseStart?: number,
+  versionName?: string
 ): string {
   const cleanRef = reference.trim();
   if (!cleanRef) return '';
+  const cleanVer = (versionName || '').trim();
+  const displayRef =
+    cleanVer && !cleanRef.toLowerCase().includes(cleanVer.toLowerCase())
+      ? `${cleanRef} (${cleanVer})`
+      : cleanRef;
   if (bookNumber && chapter) {
-    return `[${cleanRef}](bible://${bookNumber}/${chapter}/${verseStart || 1})`;
+    return `[${displayRef}](bible://${bookNumber}/${chapter}/${verseStart || 1})`;
   }
-  return `[${cleanRef}](bible://ref/${encodeURIComponent(cleanRef)})`;
+  return `[${displayRef}](bible://ref/${encodeURIComponent(cleanRef)})`;
 }
 
 export function formatVerseInsertSnippet(handoff: VerseHandoff): string {
@@ -115,7 +121,8 @@ export function formatVerseInsertSnippet(handoff: VerseHandoff): string {
     handoff.reference,
     handoff.bookNumber,
     handoff.chapter,
-    handoff.verseStart
+    handoff.verseStart,
+    handoff.versionName
   );
   if (handoff.insertMode === 'ref_only' || !handoff.text.trim()) {
     return link;

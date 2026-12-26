@@ -421,17 +421,31 @@ export function computeReadingStreak(dates: string[]): number {
 
 export function buildCustomReadingPlan(
   name: string,
-  bookNumber: number,
+  bookNumbers: number | number[],
   durationDays: number
 ): ReadingPlan {
-  const canon = getCanonicalBook(bookNumber);
-  const chapterCount = getBookMaxChapter(bookNumber);
-  const safeDays = Math.max(1, Math.min(durationDays, chapterCount));
-  const passages = flattenChapters((bn) => bn === bookNumber);
+  const rawList = Array.isArray(bookNumbers) ? bookNumbers : [bookNumbers];
+  const uniqueSet = new Set(rawList.filter((bn) => CHAPTER_COUNT_MAP.has(bn)));
+  if (uniqueSet.size === 0) uniqueSet.add(500);
+  const selectedIds = Array.from(uniqueSet).sort((a, b) => a - b);
+  const selectedNames = selectedIds.map((bn) => getCanonicalBook(bn)?.longName || 'Livre');
+  const chapterCount = selectedIds.reduce((sum, bn) => sum + getBookMaxChapter(bn), 0);
+  const safeDays = Math.max(1, Math.min(durationDays, Math.max(1, chapterCount)));
+  const passages = flattenChapters((bn) => uniqueSet.has(bn));
+  const summaryLabel =
+    selectedNames.length === 1
+      ? selectedNames[0]
+      : selectedNames.length <= 3
+        ? selectedNames.join(', ')
+        : `${selectedNames.slice(0, 2).join(', ')} +${selectedNames.length - 2} autres`;
+  const defaultTitle =
+    selectedNames.length === 1
+      ? `${selectedNames[0]} en ${safeDays} j`
+      : `${selectedNames.length} livres en ${safeDays} j`;
   return {
     id: `custom_${Date.now().toString(36)}`,
-    name: name.trim() || `${canon?.longName || 'Livre'} en ${safeDays} j`,
-    description: `Plan personnalisé sur ${canon?.longName || 'le livre choisi'} (${chapterCount} chapitres).`,
+    name: name.trim() || defaultTitle,
+    description: `Plan personnalisé sur ${summaryLabel} (${chapterCount} chapitres).`,
     durationDays: safeDays,
     isCustom: true,
     days: distributeAcrossDays(passages, safeDays),

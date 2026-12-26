@@ -7,10 +7,12 @@ import {
   Headphones,
   Plus,
   Search,
+  SkipBack,
+  SkipForward,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { AbLoopBar } from '../components/AbLoopBar';
+import { AbLoopBar, type AudioRepeatMode } from '../components/AbLoopBar';
 import { CategorySelect } from '../components/CategorySelect';
 import { formatBytes, formatDuration } from '../lib/constants';
 import { useSectionCategories } from '../lib/customCategories';
@@ -50,6 +52,7 @@ export function MediaLibraryView() {
   const [kindFilter, setKindFilter] = useState<'all' | MediaKind>('all');
   const [importing, setImporting] = useState(false);
   const [importCategory, setImportCategory] = useState(DEFAULT_MEDIA_CATEGORIES[0]);
+  const [repeatMode, setRepeatMode] = useState<AudioRepeatMode>('none');
 
   const activeItem = useMemo(
     () => items.find((i) => i.id === selectedId) || null,
@@ -194,6 +197,43 @@ export function MediaLibraryView() {
     });
   }, [items, catFilter, kindFilter, searchText]);
 
+  const cycleRepeatMode = () => {
+    setRepeatMode((m) => (m === 'none' ? 'one' : m === 'one' ? 'all' : 'none'));
+  };
+
+  const stepTrack = (dir: -1 | 1) => {
+    const list = filtered.length > 0 ? filtered : items;
+    if (list.length === 0) return;
+    const idx = list.findIndex((i) => i.id === selectedId);
+    const nextIdx =
+      idx === -1 ? 0 : (idx + dir + list.length) % list.length;
+    void openItem(list[nextIdx]);
+  };
+
+  const handleMediaEnded = () => {
+    const el = playerRef.current;
+    if (!el) return;
+    if (repeatMode === 'one') {
+      el.currentTime = 0;
+      el.play().catch(() => {});
+      return;
+    }
+    if (repeatMode === 'all') {
+      const list = filtered.length > 0 ? filtered : items;
+      if (list.length <= 1) {
+        el.currentTime = 0;
+        el.play().catch(() => {});
+      } else {
+        const idx = list.findIndex((i) => i.id === selectedId);
+        const nextIdx = idx === -1 ? 0 : (idx + 1) % list.length;
+        void openItem(list[nextIdx]);
+        setTimeout(() => {
+          playerRef.current?.play().catch(() => {});
+        }, 120);
+      }
+    }
+  };
+
   // KPIs
   const totalCount = items.length;
   const completedCount = items.filter((i) => i.completed).length;
@@ -333,6 +373,7 @@ export function MediaLibraryView() {
               onTimeUpdate={(e) =>
                 handleTimeUpdate(e.currentTarget.currentTime, e.currentTarget.duration)
               }
+              onEnded={handleMediaEnded}
             />
           ) : (
             <audio
@@ -350,10 +391,42 @@ export function MediaLibraryView() {
               onTimeUpdate={(e) =>
                 handleTimeUpdate(e.currentTarget.currentTime, e.currentTarget.duration)
               }
+              onEnded={handleMediaEnded}
             />
           )}
 
-          <AbLoopBar mediaRef={playerRef} srcKey={mediaUrl} />
+          <div className="flex flex-wrap items-center gap-2">
+            {(filtered.length > 1 || items.length > 1) && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => stepTrack(-1)}
+                  title="Piste précédente"
+                  aria-label="Piste précédente"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                >
+                  <SkipBack className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepTrack(1)}
+                  title="Piste suivante"
+                  aria-label="Piste suivante"
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--app-border)] bg-[var(--app-bg)] text-[var(--app-ink)] hover:border-[var(--app-accent)]"
+                >
+                  <SkipForward className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <AbLoopBar
+                mediaRef={playerRef}
+                srcKey={mediaUrl}
+                repeatMode={repeatMode}
+                onCycleRepeatMode={cycleRepeatMode}
+              />
+            </div>
+          </div>
 
           <div className="grid gap-3 pt-1 sm:grid-cols-2">
             <input

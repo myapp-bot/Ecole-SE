@@ -41,6 +41,7 @@ import {
   useBackOverlay,
 } from './lib/backNavigation';
 import {
+  dispatchOpenBibleRef,
   subscribeContentHandoff,
   subscribeOpenBibleRef,
   subscribeSermonTransfer,
@@ -48,7 +49,7 @@ import {
   type HandoffTarget,
 } from './lib/handoff';
 import { parseBibleReferenceString } from './lib/bibleStudies';
-import { loadHabits } from './lib/goalExtras';
+import { isHabitScheduledOnDate, loadHabits } from './lib/goalExtras';
 import { getPresetReadingPlans, loadReadingPlanProgress } from './lib/readingPlans';
 import { DashboardView } from './views/DashboardView';
 import { GoalsView } from './views/GoalsView';
@@ -106,13 +107,13 @@ const NAV_GROUPS: {
     items: [
       { id: 'prayers', icon: HandHeart },
       { id: 'preaching', icon: Mic },
-      { id: 'sermonNotes', icon: Headphones },
     ],
   },
   {
     group: 'resources',
     items: [
       { id: 'library', icon: BookOpen },
+      { id: 'sermonNotes', icon: Headphones },
       { id: 'articles', icon: Newspaper },
       { id: 'mediaLibrary', icon: Film },
       { id: 'assistant', icon: MessageSquare },
@@ -429,7 +430,13 @@ function AppShell() {
       // Habits reminders
       const habits = loadHabits();
       for (const h of habits) {
-        if (h.reminderTime === hhmm && !h.checkedDates.includes(dayKey)) {
+        const reminderAt = h.scheduledTime || h.reminderTime;
+        if (
+          h.reminderEnabled !== false &&
+          reminderAt === hhmm &&
+          isHabitScheduledOnDate(h, dayKey) &&
+          !h.checkedDates.includes(dayKey)
+        ) {
           if (markShownToday(`ese_last_habit_reminder_${h.id}_v1`)) {
             setActiveReminderBanner({
               id: `habit-${h.id}-${hhmm}`,
@@ -791,9 +798,7 @@ function AppShell() {
                     handleNavigate('preaching');
                   }}
                   onOpenBibleRef={(bookNumber, chapter, verse) => {
-                    setPrevSection('bibleStudies');
-                    setBibleJump({ bookNumber, chapter, verse });
-                    handleNavigate('bible');
+                    dispatchOpenBibleRef({ bookNumber, chapter, verse, reference: '' });
                   }}
                 />
               )}

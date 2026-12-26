@@ -43,6 +43,7 @@ import {
   loadVisualImage,
   saveVisualImage,
 } from '../lib/visualMedia';
+import { getNotebookLmSummaryCounts } from '../lib/notebookLm';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
 import { useBackOverlay } from '../lib/backNavigation';
@@ -862,6 +863,21 @@ export function LibraryView({
                       <span className="text-[11px] tabular-nums text-[var(--app-ink-muted)]">
                         {b.chapterCount} sect.
                       </span>
+                      {(() => {
+                        const nlm = getNotebookLmSummaryCounts(b.id);
+                        if (!nlm.notes && !nlm.images && !nlm.hasAudio) return null;
+                        return (
+                          <span
+                            title="Contenu NotebookLM local enregistré"
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--app-gold)]/40 bg-[var(--app-gold)]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--app-gold)]"
+                          >
+                            NLM
+                            {nlm.notes > 0 ? ` ${nlm.notes}n` : ''}
+                            {nlm.images > 0 ? ` ${nlm.images}i` : ''}
+                            {nlm.hasAudio ? ' ♪' : ''}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {!availableLocally && (

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, Maximize2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import {
   formatFrenchDate,
   PRAYER_CATEGORIES,
@@ -7,8 +7,10 @@ import {
   PRAYER_STATUS_LABELS,
 } from '../../lib/constants';
 import { CategorySelect } from '../../components/CategorySelect';
+import { NoteFullscreenPrintModal } from '../../components/NoteFullscreenPrintModal';
 import { useSectionCategories } from '../../lib/customCategories';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import type { ExportableNoteDocument } from '../../lib/noteExport';
 import type { PrayerPriority, PrayerRequest, PrayerStatus } from '../../lib/types';
 
 interface PrayersTabProps {
@@ -31,6 +33,7 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | PrayerStatus>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [showForm, setShowForm] = useState(false);
+  const [printDoc, setPrintDoc] = useState<ExportableNoteDocument | null>(null);
   const [editing, setEditing] = useState<PrayerRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -380,6 +383,29 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
                     Écrire le témoignage
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPrintDoc({
+                      title: p.title,
+                      subtitle: `Prière · ${p.category} · ${PRAYER_STATUS_LABELS[p.status]}`,
+                      categoryLabel: 'Prière',
+                      dateLabel: p.answeredDate
+                        ? `Exaucée le ${formatFrenchDate(p.answeredDate)}`
+                        : p.reminderDate
+                          ? `Rappel le ${formatFrenchDate(p.reminderDate)}`
+                          : undefined,
+                      sections: [
+                        ...(p.description ? [{ heading: 'Sujet de prière', content: p.description }] : []),
+                      ],
+                    })
+                  }
+                  aria-label="Plein écran / PDF / Image"
+                  title="Plein écran / PDF / Image"
+                  className="p-1.5 text-[#57534E] hover:text-[var(--app-accent)] dark:text-[#A6A29A] cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </button>
                 {p.status !== 'answered' && (
                   <button
                     type="button"
@@ -407,6 +433,11 @@ export function PrayersTab({ onCreateTestimonyFromPrayer }: PrayersTabProps) {
           })}
         </div>
       )}
+      <NoteFullscreenPrintModal
+        open={Boolean(printDoc)}
+        onClose={() => setPrintDoc(null)}
+        doc={printDoc}
+      />
     </div>
   );
 }

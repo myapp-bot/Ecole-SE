@@ -4,6 +4,8 @@ import {
   ChevronRight,
   Pause,
   Play,
+  Repeat,
+  Repeat1,
   Square,
   Volume2,
   X,
@@ -85,7 +87,8 @@ export function BookAudioBar({
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
   const [chunkIdx, setChunkIdx] = useState(0);
-  const [autoNextChapter, setAutoNextChapter] = useState(true);
+  const [repeatMode, setRepeatMode] = useState<'none' | 'one' | 'all'>('all');
+  const [simplePhraseLoop, setSimplePhraseLoop] = useState(false);
   const [showVoiceMenu, setShowVoiceMenu] = useState(false);
 
   const chunks = useMemo(() => chunkTextForSpeech(chapterText), [chapterText]);
@@ -95,11 +98,13 @@ export function BookAudioBar({
   const chunksRef = useRef(chunks);
   const rateRef = useRef(rate);
   const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
-  const autoNextRef = useRef(autoNextChapter);
+  const repeatModeRef = useRef(repeatMode);
+  const simplePhraseLoopRef = useRef(simplePhraseLoop);
 
   chunksRef.current = chunks;
   rateRef.current = rate;
-  autoNextRef.current = autoNextChapter;
+  repeatModeRef.current = repeatMode;
+  simplePhraseLoopRef.current = simplePhraseLoop;
   playingRef.current = playing;
 
   const stopSpeech = useCallback(() => {
@@ -164,7 +169,11 @@ export function BookAudioBar({
       const list = chunksRef.current;
       if (list.length === 0) return;
       if (idx < 0 || idx >= list.length) {
-        if (autoNextRef.current && onChapterFinished) {
+        if (repeatModeRef.current === 'one') {
+          speakAt(0);
+          return;
+        }
+        if (repeatModeRef.current === 'all' && onChapterFinished) {
           onChapterFinished();
           return;
         }
@@ -188,6 +197,10 @@ export function BookAudioBar({
 
       utter.onend = () => {
         if (cancelledRef.current) return;
+        if (simplePhraseLoopRef.current) {
+          speakAt(idx);
+          return;
+        }
         speakAt(idx + 1);
       };
 
@@ -342,14 +355,34 @@ export function BookAudioBar({
             </button>
             <button
               type="button"
-              onClick={() => setAutoNextChapter((v) => !v)}
-              className={`h-8 cursor-pointer rounded-lg border px-2.5 text-[11px] font-medium ${
-                autoNextChapter
+              onClick={() => setSimplePhraseLoop((v) => !v)}
+              title="Lire ce passage en boucle"
+              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[11px] font-medium ${
+                simplePhraseLoop
+                  ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                  : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
+              }`}
+            >
+              <Repeat1 className="h-3 w-3" />
+              Boucle
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setRepeatMode((m) => (m === 'all' ? 'one' : m === 'one' ? 'none' : 'all'))
+              }
+              className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium ${
+                repeatMode !== 'none'
                   ? 'border-[var(--app-accent)]/50 bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
                   : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
               }`}
             >
-              {t.reader.autoNextChapter}
+              {repeatMode === 'one' ? <Repeat1 className="h-3 w-3" /> : <Repeat className="h-3 w-3" />}
+              {repeatMode === 'one'
+                ? 'Répéter chap.'
+                : repeatMode === 'all'
+                  ? t.reader.autoNextChapter
+                  : 'Sans rép.'}
             </button>
             <button
               type="button"

@@ -5,6 +5,7 @@ import {
   Pause,
   Play,
   Repeat,
+  Repeat1,
   Square,
   Volume2,
   X,
@@ -58,7 +59,8 @@ export function BibleAudioBar({
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [autoNextChapter, setAutoNextChapter] = useState(true);
+  const [repeatMode, setRepeatMode] = useState<'none' | 'one' | 'all'>('all');
+  const [simpleVerseLoop, setSimpleVerseLoop] = useState(false);
   const [loopA, setLoopA] = useState<number | null>(null);
   const [loopB, setLoopB] = useState<number | null>(null);
   const [showVoiceMenu, setShowVoiceMenu] = useState(false);
@@ -70,13 +72,15 @@ export function BibleAudioBar({
   const loopBRef = useRef<number | null>(null);
   const rateRef = useRef(rate);
   const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
-  const autoNextRef = useRef(autoNextChapter);
+  const repeatModeRef = useRef(repeatMode);
+  const simpleVerseLoopRef = useRef(simpleVerseLoop);
 
   versesRef.current = verses;
   loopARef.current = loopA;
   loopBRef.current = loopB;
   rateRef.current = rate;
-  autoNextRef.current = autoNextChapter;
+  repeatModeRef.current = repeatMode;
+  simpleVerseLoopRef.current = simpleVerseLoop;
 
   const stopSpeech = useCallback(() => {
     cancelledRef.current = true;
@@ -196,7 +200,11 @@ export function BibleAudioBar({
       const list = versesRef.current;
       if (list.length === 0) return;
       if (idx < 0 || idx >= list.length) {
-        if (autoNextRef.current && onChapterFinished) {
+        if (repeatModeRef.current === 'one') {
+          speakAt(0);
+          return;
+        }
+        if (repeatModeRef.current === 'all' && onChapterFinished) {
           onChapterFinished();
           return;
         }
@@ -226,6 +234,10 @@ export function BibleAudioBar({
 
       utter.onend = () => {
         if (cancelledRef.current) return;
+        if (simpleVerseLoopRef.current) {
+          speakAt(idx);
+          return;
+        }
         const a = loopARef.current;
         const b = loopBRef.current;
         if (a !== null && b !== null && b >= a) {
@@ -443,14 +455,36 @@ export function BibleAudioBar({
 
           <button
             type="button"
-            onClick={() => setAutoNextChapter((v) => !v)}
-            className={`h-8 cursor-pointer rounded-lg border px-2 text-[10px] font-medium ${
-              autoNextChapter
+            onClick={() => setSimpleVerseLoop((v) => !v)}
+            title="Répéter le verset actuel en boucle"
+            className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold ${
+              simpleVerseLoop
+                ? 'border-[var(--app-accent)] bg-[var(--app-accent)] text-[var(--app-accent-fg)]'
+                : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
+            }`}
+          >
+            <Repeat1 className="h-3 w-3" />
+            Boucle
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              setRepeatMode((m) => (m === 'all' ? 'one' : m === 'one' ? 'none' : 'all'))
+            }
+            title="Mode de répétition de lecture"
+            className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2 text-[10px] font-medium ${
+              repeatMode !== 'none'
                 ? 'border-[var(--app-accent)]/50 bg-[var(--app-accent-soft)] text-[var(--app-accent)]'
                 : 'border-[var(--app-border)] text-[var(--app-ink-muted)]'
             }`}
           >
-            Chap. suiv.
+            {repeatMode === 'one' ? <Repeat1 className="h-3 w-3" /> : <Repeat className="h-3 w-3" />}
+            {repeatMode === 'one'
+              ? 'Rép. chap.'
+              : repeatMode === 'all'
+                ? 'Chap. suiv.'
+                : 'Sans rép.'}
           </button>
 
           <button
