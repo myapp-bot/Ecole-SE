@@ -1,3 +1,5 @@
+import { getSelectedAiModel } from './aiModel';
+
 /**
  * Resolves API URLs cleanly for web/PWA (relative `/api/*`) and bundled Capacitor APK
  * builds (where `VITE_API_BASE_URL` points to the hosted server).
@@ -6,6 +8,32 @@ export function apiUrl(path: string): string {
   const base = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, '') || '';
   if (!path.startsWith('/')) return `${base}/${path}`;
   return `${base}${path}`;
+}
+
+export async function fetchAi(path: string, init?: RequestInit): Promise<Response> {
+  const model = getSelectedAiModel();
+  const headers = new Headers(init?.headers || {});
+  headers.set('x-gemini-model', model);
+  if (!headers.has('Content-Type') && init?.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  let body = init?.body;
+  if (body && typeof body === 'string') {
+    try {
+      const parsed = JSON.parse(body);
+      if (typeof parsed === 'object' && parsed !== null && !parsed.model) {
+        parsed.model = model;
+        body = JSON.stringify(parsed);
+      }
+    } catch {}
+  }
+
+  return fetch(apiUrl(path), {
+    ...init,
+    headers,
+    body,
+  });
 }
 
 export function formatClientAiError(err: unknown, lang: 'fr' | 'mg' | 'en' = 'fr'): string {
@@ -27,12 +55,12 @@ export function formatClientAiError(err: unknown, lang: 'fr' | 'mg' | 'en' = 'fr
   }
   if (lower.includes('429') || lower.includes('limite') || lower.includes('resource_exhausted')) {
     if (lang === 'mg') {
-      return 'Tratra ny fetran’ny fangatahana IA amin’ny tolotra maimaim-poana. Miandrasa kely dia andramo indray.';
+      return 'Tratra ny fetran’ny fangatahana IA amin’ny tolotra maimaim-poana. Miandrasa kely dia andramo indray na ovay ny modely IA.';
     }
     if (lang === 'en') {
-      return 'Gemini API free-tier rate limit reached. Please wait a moment before retrying.';
+      return 'Gemini API free-tier rate limit reached. Please wait a moment or switch AI model.';
     }
-    return 'La limite de débit de l’API Gemini (niveau gratuit) est atteinte. Patientez quelques instants avant de réessayer.';
+    return 'La limite de débit de l’API Gemini (niveau gratuit) est atteinte. Patientez quelques instants ou changez de modèle IA dans le sélecteur ci-dessus.';
   }
   return (
     raw ||
@@ -43,4 +71,3 @@ export function formatClientAiError(err: unknown, lang: 'fr' | 'mg' | 'en' = 'fr
         : 'Erreur lors de la réponse IA.')
   );
 }
-

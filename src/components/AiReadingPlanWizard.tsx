@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Loader2, Sparkles, X } from 'lucide-react';
+import { fetchAi } from '../lib/api';
 import {
   AI_PLAN_THEMES,
   buildCuratedThemePlan,
@@ -55,9 +56,8 @@ export function AiReadingPlanWizard({ open, onClose, onCreated }: AiReadingPlanW
   const handleGenerate = async () => {
     setGenerating(true);
     try {
-      const res = await fetch('/api/ai/reading-plan', {
+      const res = await fetchAi('/api/ai/reading-plan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           themeLabel: activeTheme.label,
           focusDetail: focusDetail.trim(),

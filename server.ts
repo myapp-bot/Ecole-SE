@@ -10,7 +10,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL = 'gemini-helium';
+const DEFAULT_MODEL = 'gemini-helium';
+
+function getModel(req: express.Request): string {
+  const headerModel = req.headers['x-gemini-model'];
+  if (typeof headerModel === 'string' && headerModel.trim()) return headerModel.trim();
+  const bodyModel = req.body?.model;
+  if (typeof bodyModel === 'string' && bodyModel.trim()) return bodyModel.trim();
+  return process.env.GEMINI_MODEL || DEFAULT_MODEL;
+}
 
 const ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -249,7 +257,7 @@ async function createApp() {
         .join('\n\n---\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -310,7 +318,7 @@ async function createApp() {
       ].filter(Boolean);
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: promptParts.join('\n\n'),
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -396,7 +404,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -458,7 +466,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -508,7 +516,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -559,7 +567,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -613,7 +621,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -707,7 +715,7 @@ async function createApp() {
           .join('\n\n');
 
         const interaction = await ai.interactions.create({
-          model: MODEL,
+          model: getModel(req),
           input: reviewPrompt,
           system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
           store: false,
@@ -751,7 +759,7 @@ async function createApp() {
           .join('\n\n');
 
         const interaction = await ai.interactions.create({
-          model: MODEL,
+          model: getModel(req),
           input: qaPrompt,
           system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
           store: false,
@@ -829,7 +837,7 @@ async function createApp() {
         .join('\n\n');
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: studyPrompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,
@@ -1062,7 +1070,7 @@ async function createApp() {
             : `Construis une concordance biblique rigoureuse pour le thème, mot ou besoin : « ${query} ». Fournis une brève définition biblique, un indice Strong’s éventuel (mot hébreu/grec si pertinent), et 8 à 10 références bibliques canoniques réelles réparties entre l’Ancien et le Nouveau Testament avec le nom exact du livre en français (ex: Genèse, Psaumes, Proverbes, Ésaïe, Matthieu, Jean, Romains, Éphésiens, Philippiens, Hébreux, Jacques). Pour chaque entrée, donne un court extrait fidèle ou résumé du verset et pourquoi il éclaire la recherche.`;
 
       const interaction = await ai.interactions.create({
-        model: MODEL,
+        model: getModel(req),
         input: prompt,
         system_instruction: SPIRITUAL_ETHICS_INSTRUCTION,
         store: false,

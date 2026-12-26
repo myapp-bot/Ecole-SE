@@ -17,7 +17,7 @@ import {
   User,
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
-import { apiUrl, formatClientAiError } from '../lib/api';
+import { fetchAi, formatClientAiError } from '../lib/api';
 import { AiContentActions } from './AiContentActions';
 import { SpeakButton } from './SpeakButton';
 
@@ -242,9 +242,8 @@ export function BibleStudySheet({
       setLoading(true);
       setError('');
       try {
-        const res = await fetch(apiUrl('/api/ai/bible-study'), {
+        const res = await fetchAi('/api/ai/bible-study', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             reference,
             passageText: passageText.slice(0, 8000),
@@ -320,9 +319,8 @@ export function BibleStudySheet({
     setQaLoading(true);
     setQuestion('');
     try {
-      const res = await fetch(apiUrl('/api/ai/bible-study'), {
+      const res = await fetchAi('/api/ai/bible-study', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           reference,
           passageText: passageText.slice(0, 6000),

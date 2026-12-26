@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookOpen, Loader2, Plus, Send, Shield, Trash2 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import { useWorkspace } from '../context/WorkspaceContext';
-import { apiUrl, formatClientAiError } from '../lib/api';
+import { fetchAi, formatClientAiError } from '../lib/api';
+import { AVAILABLE_AI_MODELS, getSelectedAiModel, setSelectedAiModel } from '../lib/aiModel';
 import { useBackOverlay } from '../lib/backNavigation';
 import { AiContentActions } from '../components/AiContentActions';
 import { BibleVersePickerModal } from '../components/BibleVersePickerModal';
@@ -46,9 +47,16 @@ export function AssistantView() {
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedModel, setSelectedModel] = useState(getSelectedAiModel());
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [versePickerOpen, setVersePickerOpen] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  const handleModelChange = (newModel: string) => {
+    setSelectedModel(newModel);
+    setSelectedAiModel(newModel);
+    showToast(`Modèle IA sélectionné : ${AVAILABLE_AI_MODELS.find(m => m.id === newModel)?.name || newModel}`);
+  };
 
   useBackOverlay('assistant-verse-picker', versePickerOpen, 80, () => setVersePickerOpen(false));
 
@@ -111,9 +119,8 @@ export function AssistantView() {
         .map((m) => ({ role: m.role, content: m.content }));
       setMessages((prev) => [...prev, userMsg]);
 
-      const res = await fetch(apiUrl('/api/ai/chat'), {
+      const res = await fetchAi('/api/ai/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: trimmed,
           history: historyPayload.slice(0, -1),
@@ -208,17 +215,54 @@ export function AssistantView() {
               Outil d’aide à la réflexion et à l’étude — ne remplace ni la Bible ni le discernement personnel.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowPrivacy((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-[#1C1917] dark:text-[#F2EFEA] hover:border-[#1E3A5F] dark:hover:border-[#7EA6D8] cursor-pointer whitespace-nowrap"
-          >
-            <Shield className="w-3.5 h-3.5 text-[#8B6D3B] dark:text-[#C4A56E]" />
-            <span className="tabular-nums">
-              Données partagées ({enabledSourcesCount}/{PRIVACY_OPTIONS.length})
-            </span>
-          </button>
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedModel}
+              onChange={(e) => handleModelChange(e.target.value)}
+              aria-label="Sélectionner le modèle IA"
+              title="Changer de modèle IA (en cas de quota atteint)"
+              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] bg-white dark:bg-[#14171C] text-[#1C1917] dark:text-[#F2EFEA] cursor-pointer"
+            >
+              {AVAILABLE_AI_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => setShowPrivacy((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-[#E4DFD6] dark:border-[#2A2F38] text-[#1C1917] dark:text-[#F2EFEA] hover:border-[#1E3A5F] dark:hover:border-[#7EA6D8] cursor-pointer whitespace-nowrap"
+            >
+              <Shield className="w-3.5 h-3.5 text-[#8B6D3B] dark:text-[#C4A56E]" />
+              <span className="tabular-nums">
+                Données ({enabledSourcesCount}/{PRIVACY_OPTIONS.length})
+              </span>
+            </button>
+          </div>
         </div>
+
+        {error && (
+          <div className="mx-5 mt-3 p-3 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            {AVAILABLE_AI_MODELS.filter((m) => m.id !== selectedModel).length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const alt =
+                    AVAILABLE_AI_MODELS.find((m) => m.id !== selectedModel)?.id ||
+                    'gemini-3.5-flash-lite';
+                  handleModelChange(alt);
+                  setError(null);
+                  showToast('Modèle basculé. Réessayez votre message.');
+                }}
+                className="px-2.5 py-1 rounded-lg bg-amber-200 dark:bg-amber-900 text-amber-950 dark:text-amber-100 font-semibold cursor-pointer hover:underline"
+              >
+                Changer de modèle instantanément
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Opt-in privacy toggles */}
         {showPrivacy && (
